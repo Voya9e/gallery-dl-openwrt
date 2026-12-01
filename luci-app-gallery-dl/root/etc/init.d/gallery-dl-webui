@@ -61,9 +61,14 @@ start_service() {
 		if [ "$snare" = "$GDL_SNARE" ]; then
 			snare_data="$GDL_SNARE_DATA"
 			snare_downloads="$snare_data/downloads"
-			mkdir -p "$snare_downloads" &&
-				chown gdl-snare:gdl-snare "$snare_data" "$snare_downloads" &&
-				chmod 0700 "$snare_data" "$snare_downloads" || return 1
+			[ ! -L "$snare_data" ] &&
+				mkdir -p -m 0700 "$snare_data" &&
+				chmod 0700 "$snare_data" &&
+				chown -h gdl-snare:gdl-snare "$snare_data" || return 1
+			if [ ! -d "$snare_downloads" ]; then
+				mkdir -m 0700 "$snare_downloads" &&
+					chown -h gdl-snare:gdl-snare "$snare_downloads" || return 1
+			fi
 		else
 			snare_data="$snare/data"
 			snare_downloads="$snare/downloads"
