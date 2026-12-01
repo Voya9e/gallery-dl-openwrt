@@ -1,6 +1,8 @@
 GDL_HOME=/opt/gallery-dl-openwrt
 GDL_ENV="$GDL_HOME/venv"
 GDL_XDL="$GDL_HOME/xdlwui"
+GDL_SNARE="$GDL_HOME/snare"
+GDL_SNARE_DATA="$GDL_HOME/snare-data"
 GDL_STATE=/var/run/gallery-dl-openwrt
 
 find_xdlwui() {
@@ -15,25 +17,59 @@ find_xdlwui() {
 	done
 }
 
-find_server() {
+find_snare() {
 	local candidate
 	for candidate do
 		[ -n "$candidate" ] || continue
-		if [ "${candidate##*/}" = gallery-dl-server ] &&
-		   [ -f "$candidate" ] && [ -x "$candidate" ]; then
+		if [ -s "$candidate/.openwrt-revision" ] && [ -f "$candidate/backend/main.py" ] &&
+		   [ -f "$candidate/frontend/templates/index.html" ] &&
+		   [ -f "$candidate/frontend/static/js/app.js" ]; then
 			printf '%s\n' "$candidate"
-			return
-		fi
-		if [ -f "$candidate/__main__.py" ] && [ -f "$candidate/server.py" ]; then
-			printf '%s\n' "$candidate"
-			return
-		fi
-		if [ -f "$candidate/gallery_dl_server/__main__.py" ] &&
-		   [ -f "$candidate/gallery_dl_server/server.py" ]; then
-			printf '%s\n' "$candidate/gallery_dl_server"
 			return
 		fi
 	done
+}
+
+web_python() {
+	local candidate
+	case "$1" in
+		"$GDL_XDL"|"$GDL_SNARE") set -- "$GDL_ENV" "$env_dir" ;;
+		*) set -- "$env_dir" "$1/venv" "$1/.venv" "$GDL_ENV" ;;
+	esac
+	for candidate do
+		[ -n "$candidate" ] && valid_venv "$candidate" || continue
+		printf '%s\n' "$candidate/bin/python"
+		return
+	done
+	[ ! -x /usr/bin/python3 ] || printf '%s\n' /usr/bin/python3
+}
+
+web_port() {
+	local port
+	port="$(uci -q get "gallery-dl.main.$1" || true)"
+	if [ -z "$port" ] && [ "$1" = snare_port ]; then
+		port="$(uci -q get gallery-dl.main.server_port || true)"
+	fi
+	case "$port" in
+		''|*[!0-9]*) port="$2" ;;
+		*) if [ "${#port}" -gt 5 ] || [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then port="$2"; fi ;;
+	esac
+	while [ "${port#0}" != "$port" ]; do port="${port#0}"; done
+	printf '%s\n' "$port"
+}
+
+scan_webuis() {
+	env_dir="$(uci -q get gallery-dl.main.python_env || true)"
+	xdl_dir="$(uci -q get gallery-dl.main.xdl_dir || true)"
+	snare_dir="$(uci -q get gallery-dl.main.snare_dir || true)"
+	case "$env_dir" in /*) ;; *) env_dir= ;; esac
+	case "$xdl_dir" in /*) ;; *) xdl_dir= ;; esac
+	case "$snare_dir" in /*) ;; *) snare_dir= ;; esac
+
+	xdl="$(find_xdlwui "$xdl_dir" "$GDL_XDL" /opt/xdlwui /opt/gallery-dl/xdlwui /usr/share/xdlwui /usr/lib/xdlwui /root/xdlwui)"
+	snare="$(find_snare "$snare_dir" "$GDL_SNARE" /opt/snare)"
+	xdl_port="$(web_port xdl_port 5000)"
+	snare_port="$(web_port snare_port 9080)"
 }
 
 metadata_version() {
@@ -108,20 +144,7 @@ scan_yt_dlp() {
 
 
 scan_components() {
-	env_dir="$(uci -q get gallery-dl.main.python_env || true)"
-	xdl_dir="$(uci -q get gallery-dl.main.xdl_dir || true)"
-	server_path="$(uci -q get gallery-dl.main.server_path || true)"
-	case "$env_dir" in /*) ;; *) env_dir= ;; esac
-	case "$xdl_dir" in /*) ;; *) xdl_dir= ;; esac
-	case "$server_path" in /*) ;; *) server_path= ;; esac
-
-	xdl="$(find_xdlwui "$xdl_dir" "$GDL_XDL" /opt/xdlwui /opt/gallery-dl/xdlwui /usr/share/xdlwui /usr/lib/xdlwui /root/xdlwui)"
-	server="$(find_server "$server_path" "${env_dir:+$env_dir/bin/gallery-dl-server}" "$GDL_ENV/bin/gallery-dl-server" \
-		/usr/bin/gallery-dl-server /usr/local/bin/gallery-dl-server /root/.local/bin/gallery-dl-server \
-		/opt/gallery-dl-server /root/gallery-dl-server \
-		"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl_server \
-		/usr/lib/python*/site-packages/gallery_dl_server /usr/local/lib/python*/site-packages/gallery_dl_server \
-		/root/.local/lib/python*/site-packages/gallery_dl_server)"
+	scan_webuis
 
 	python_version=
 	if [ -n "$env_dir" ] && [ -x "$env_dir/bin/python" ] && [ -f "$env_dir/pyvenv.cfg" ]; then
@@ -138,16 +161,10 @@ scan_components() {
 		/usr/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		/usr/local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		/root/.local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA)"
-	server_version="$(metadata_version \
-		"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-		"$GDL_ENV"/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-		/usr/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-		/usr/local/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-		/root/.local/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA)"
 }
 
 needs_install() {
 	[ ! -x /usr/bin/python3 ] || [ -z "$gallery_version" ] ||
-		[ -z "$xdl" ] || [ -z "$server" ]
+		[ -z "$xdl" ] || [ -z "$snare" ]
 }
 

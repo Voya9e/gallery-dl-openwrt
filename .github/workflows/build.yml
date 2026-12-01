@@ -26,7 +26,14 @@ jobs:
       - name: Check package source
         run: |
           node --check luci-app-gallery-dl/htdocs/luci-static/resources/view/gallery-dl/manager.js
-          sh -n luci-app-gallery-dl/root/usr/libexec/rpcd/gallery-dl
+          for script in luci-app-gallery-dl/root/etc/init.d/* \
+            luci-app-gallery-dl/root/usr/libexec/gallery-dl-common \
+            luci-app-gallery-dl/root/usr/libexec/gallery-dl-install \
+            luci-app-gallery-dl/root/usr/libexec/rpcd/gallery-dl; do
+            sh -n "$script"
+          done
+          python3 -m py_compile luci-app-gallery-dl/root/usr/libexec/gallery-dl-xdlwui.py
+          rm -rf luci-app-gallery-dl/root/usr/libexec/__pycache__
 
       - name: Install SDK prerequisites
         run: |
@@ -82,6 +89,7 @@ jobs:
           diff -r "$package/root/etc" "$unpacked/etc"
           diff -r "$package/root/usr" "$unpacked/usr"
           test -x "$unpacked/usr/libexec/rpcd/gallery-dl"
+          test -x "$unpacked/etc/init.d/gallery-dl-webui"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp "${packages[0]}" "$GITHUB_WORKSPACE/dist/"

@@ -1,0 +1,83 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=10
+USE_PROCD=1
+
+web_instance() {
+	local name="$1" user="$2" python="$3" home="$4"
+	shift 4
+	procd_open_instance "$name"
+	procd_set_param command "$python" "$@"
+	procd_set_param env "HOME=$home" "PATH=${python%/*}:/usr/sbin:/usr/bin:/sbin:/bin"
+	if [ "$name" = snare ]; then
+		procd_append_param env "SNARE_DB=$home/snare.db" "SNARE_DOWNLOAD_DIR=$snare_downloads"
+	fi
+	procd_set_param user "$user"
+	procd_set_param group "$user"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+prepare_xdl_data() {
+	local subdir
+	# Older managed installations used root-owned data next to the source.
+	chmod 0755 "$GDL_XDL" || return 1
+	mkdir -p "$GDL_HOME/xdlwui-data" &&
+		chown gdl-xdl:gdl-xdl "$GDL_HOME/xdlwui-data" &&
+		chmod 0700 "$GDL_HOME/xdlwui-data" || return 1
+	[ ! -f "$GDL_XDL/.openwrt-data-owned" ] || return 0
+	for subdir in config downloads logs; do
+		[ ! -L "$GDL_XDL/$subdir" ] || continue
+		mkdir -p "$GDL_XDL/$subdir" &&
+			chown -Rh gdl-xdl:gdl-xdl "$GDL_XDL/$subdir" &&
+			chmod u+rwx "$GDL_XDL/$subdir" || return 1
+	done
+	touch "$GDL_XDL/.openwrt-data-owned"
+}
+
+start_service() {
+	local address python snare_data snare_downloads
+
+	. /usr/libexec/gallery-dl-common
+	. /lib/functions/network.sh
+	scan_webuis
+	network_get_ipaddr address lan || return 0
+	if [ "$xdl_port" = "$snare_port" ]; then
+		logger -t gallery-dl-webui "xdlwui and Snare need different ports (both are $xdl_port)"
+		return 1
+	fi
+
+	if [ -n "$xdl" ] && python="$(web_python "$xdl")" && [ -n "$python" ] && id gdl-xdl >/dev/null 2>&1; then
+		if [ "$xdl" != "$GDL_XDL" ] || prepare_xdl_data; then
+			web_instance xdlwui gdl-xdl "$python" "$GDL_HOME/xdlwui-data" -B -I \
+				/usr/libexec/gallery-dl-xdlwui.py "$xdl" "$address" "$xdl_port"
+		fi
+	fi
+
+	if [ -n "$snare" ] && python="$(web_python "$snare")" && [ -n "$python" ] && id gdl-snare >/dev/null 2>&1; then
+		if [ "$snare" = "$GDL_SNARE" ]; then
+			snare_data="$GDL_SNARE_DATA"
+			snare_downloads="$snare_data/downloads"
+			mkdir -p "$snare_downloads" &&
+				chown gdl-snare:gdl-snare "$snare_data" "$snare_downloads" &&
+				chmod 0700 "$snare_data" "$snare_downloads" || return 1
+		else
+			snare_data="$snare/data"
+			snare_downloads="$snare/downloads"
+		fi
+		web_instance snare gdl-snare "$python" "$snare_data" -B -I -m uvicorn main:app \
+			--app-dir "$snare/backend" --host "$address" --port "$snare_port"
+	fi
+}
+
+reload_service() {
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger gallery-dl
+	procd_add_reload_interface_trigger lan
+}

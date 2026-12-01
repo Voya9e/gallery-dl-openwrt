@@ -1,3 +1,3 @@
 config settings 'main'
 	option xdl_port '5000'
-	option server_port '9080'
+	option snare_port '9080'

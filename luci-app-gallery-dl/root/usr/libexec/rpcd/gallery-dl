@@ -10,9 +10,14 @@ esac
 . /usr/libexec/gallery-dl-common
 
 add_status() {
-	local name="$1" path="$2" version="$3" installed=0
+	local name="$1" path="$2" version="$3" port="$4" installed=0 running=0
 	[ -n "$path" ] && installed=1
+	if [ "$(jsonfilter -s "$services" -e "@['gallery-dl-webui'].instances.$name.running")" = true ]; then
+		running=1
+	fi
 	json_add_object "$name"
+	json_add_boolean running "$running"
+	json_add_int port "$port"
 	json_add_boolean installed "$installed"
 	json_add_string path "$path"
 	json_add_string version "$version"
@@ -63,8 +68,15 @@ needs_install && needed=1
 
 json_add_string python "$python_version"
 json_add_string gallery_dl "$gallery_version"
-add_status xdlwui "$xdl" ""
-add_status server "$server" "$server_version"
+services="$(ubus call service list '{"name":"gallery-dl-webui"}' 2>/dev/null)"
+lan="$(ubus call network.interface.lan status 2>/dev/null)"
+json_add_string address "$(jsonfilter -s "$lan" -e "@['ipv4-address'][0].address")"
+add_status xdlwui "$xdl" "" "$xdl_port"
+snare_revision=
+if [ -n "$snare" ]; then
+	snare_revision="$(cut -c1-7 "$snare/.openwrt-revision")"
+fi
+add_status snare "$snare" "$snare_revision" "$snare_port"
 json_add_boolean needs_install "$needed"
 read_status "$GDL_STATE/status"
 json_add_object installation

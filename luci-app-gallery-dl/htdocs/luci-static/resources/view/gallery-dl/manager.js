@@ -38,7 +38,9 @@ var installSteps = {
 	checking: '检查组件',
 	python: '安装 Python 和系统依赖',
 	xdlwui: '获取 xdlwui',
-	packages: '安装 Python 应用及依赖'
+	snare: '获取并适配 Snare',
+	packages: '安装 Python 应用及依赖',
+	webui: '启动 Web 界面'
 };
 
 var STYLES = [
@@ -127,11 +129,13 @@ function injectStyles() {
 	document.head.appendChild(style);
 }
 
-function webUrl(port, path) {
+function webUrl(port, address) {
 	var url = new URL(window.location.href);
 	url.protocol = 'http:';
 	url.port = port;
-	url.pathname = path;
+	if (address)
+		url.hostname = address;
+	url.pathname = '/';
 	url.search = '';
 	url.hash = '';
 	return url.href;
@@ -155,11 +159,12 @@ function makeIcon(svgPath) {
 	return svg;
 }
 
-function serviceCard(name, description, iconPath, state, port, path) {
+function serviceCard(name, description, iconPath, state, port, address) {
 	state = state || {};
 	var installed = state.installed === true;
 	var detectionFailed = state.installed == null;
-	var targetUrl = webUrl(port, path);
+	var running = state.running === true;
+	var targetUrl = webUrl(state.port || port, address);
 
 	return E('div', { 'class': 'gdl-card' }, [
 		E('div', {}, [
@@ -172,10 +177,10 @@ function serviceCard(name, description, iconPath, state, port, path) {
 					])
 				]),
 				E('span', {
-					'class': 'gdl-badge ' + (installed ? 'gdl-badge-ok' : detectionFailed ? '' : 'gdl-badge-miss')
+					'class': 'gdl-badge ' + (running ? 'gdl-badge-ok' : detectionFailed ? '' : 'gdl-badge-miss')
 				}, [
 					E('span', { 'class': 'gdl-dot' }),
-					installed ? '已检测到' : detectionFailed ? '状态未知' : '未检测到'
+					running ? '运行中' : installed ? '已安装 · 未运行' : detectionFailed ? '状态未知' : '未安装'
 				])
 			]),
 			E('div', { 'class': 'gdl-meta' }, [
@@ -192,11 +197,11 @@ function serviceCard(name, description, iconPath, state, port, path) {
 		E('div', { 'class': 'gdl-card-foot' }, [
 			state.version ? E('span', { 'class': 'gdl-version' }, '版本 ' + state.version) : '',
 			E('a', {
-				'class': 'btn cbi-button gdl-btn-open ' + (installed ? 'cbi-button-action' : ''),
+				'class': 'btn cbi-button gdl-btn-open ' + (running ? 'cbi-button-action' : ''),
 				'href': targetUrl,
 				'target': '_blank',
 				'rel': 'noopener noreferrer'
-			}, installed ? '打开 Web UI ↗' : '尝试打开 ↗')
+			}, running ? '打开 Web UI ↗' : '尝试打开 ↗')
 		])
 	]);
 }
@@ -235,19 +240,19 @@ function renderStatusBody(container, pillsWrap, status, settings) {
 			'M4 4l11.733 16h4.267l-11.733 -16z M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772',
 			status.xdlwui,
 			settings.xdl_port || '5000',
-			'/'
+			status.address
 		),
 		serviceCard(
-			'gallery-dl-server',
-			'其他受支持平台的媒体下载',
+			'Snare',
+			'其他平台下载、任务历史与文件管理',
 			'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3',
-			status.server,
-			settings.server_port || '9080',
-			'/gallery-dl'
+			status.snare,
+			settings.snare_port || settings.server_port || '9080',
+			status.address
 		)
 	]));
 	container.appendChild(E('p', { 'class': 'cbi-section-descr' },
-		'安装检测仅检查文件。应用端口设置后，点击“重新检测”更新网页入口。'));
+		'两个 Web 界面安装后自动启动，并随路由器开机启动。保存并应用端口设置后，服务会重新加载。'));
 }
 
 function validDirectory(section, value) {
@@ -277,25 +282,30 @@ return view.extend({
 		option.placeholder = '/opt/xdlwui';
 		option.validate = validDirectory;
 
-		option = section.option(form.Value, 'server_path', 'gallery-dl-server 安装路径',
-			'可填写可执行文件、Python 模块目录或源码根目录。留空时检查常用路径。');
-		option.placeholder = '/opt/gallery-dl-server';
+		option = section.option(form.Value, 'snare_dir', 'Snare 源码目录',
+			'可填写已做 OpenWrt 适配的 Snare 源码目录。留空时使用自动安装的版本。');
+		option.placeholder = '/opt/gallery-dl-openwrt/snare';
 		option.validate = validDirectory;
 
 		option = section.option(form.Value, 'python_env', 'Python 虚拟环境目录',
-			'两个应用使用虚拟环境时填写，例如 /opt/gallery-dl/venv。');
+			'为已有独立安装指定虚拟环境。LuCI 自动安装的 Web 端使用插件管理的环境。');
 		option.placeholder = '/opt/gallery-dl/venv';
 		option.validate = validDirectory;
 
 		option = section.option(form.Value, 'xdl_port', 'xdlwui 网页端口');
-		option.datatype = 'port';
+		option.datatype = 'range(1024,65535)';
 		option.default = '5000';
 		option.rmempty = false;
 
-		option = section.option(form.Value, 'server_port', 'gallery-dl-server 网页端口');
-		option.datatype = 'port';
-		option.default = '9080';
+		var xdlPortOption = option;
+		option = section.option(form.Value, 'snare_port', 'Snare 网页端口');
+		option.datatype = 'range(1024,65535)';
+		option.default = uci.get('gallery-dl', 'main', 'server_port') || '9080';
 		option.rmempty = false;
+		option.validate = function(sectionId, value) {
+			return Number(value) !== Number(xdlPortOption.formvalue(sectionId)) ||
+				'两个 Web 界面需要使用不同的端口';
+		};
 
 		return map.render().then(function(node) {
 			var statusBody = E('div', {});
@@ -358,7 +368,7 @@ return view.extend({
 					installNotice.textContent = '安装失败：' + step +
 						'。点击“重新检测”可重试，或通过 logread -e gallery-dl-install 查看日志。';
 				} else if (job.state === 'done' && !result.needs_install) {
-					installNotice.textContent = '组件已安装。启动相应 Web 服务后即可打开网页。';
+					installNotice.textContent = '组件已安装。网页入口及当前服务状态如下。';
 				} else {
 					installNotice.textContent = '';
 				}
@@ -443,7 +453,7 @@ return view.extend({
 
 			var panel = E('section', { 'class': 'cbi-section gdl-wrap' }, [
 				E('div', { 'class': 'gdl-bar' }, [
-					E('h3', { 'class': 'gdl-bar-title' }, '安装检测'),
+					E('h3', { 'class': 'gdl-bar-title' }, 'Web 界面状态'),
 					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn])
 				]),
 				installNotice,

@@ -1,0 +1,240 @@
+--- a/backend/api/routes/archive.py
++++ b/backend/api/routes/archive.py
+@@ -8 +8 @@
+-from pydantic import BaseModel
++from core.database import get_download_dir
+@@ -11,2 +10,0 @@
+-
+-DOWNLOAD_DIR = os.environ.get("SNARE_DOWNLOAD_DIR", "/opt/snare/downloads")
+@@ -25,4 +23,4 @@
+-def get_safe_path(rel: str) -> str:
+-    base = os.path.realpath(DOWNLOAD_DIR)
+-    full = os.path.realpath(os.path.join(DOWNLOAD_DIR, rel)) if rel else base
+-    if not full.startswith(base):
++def get_safe_path(directory: str, rel: str) -> str:
++    base = os.path.realpath(directory)
++    full = os.path.realpath(os.path.join(directory, rel))
++    if os.path.commonpath([base, full]) != base:
+@@ -36,0 +35,2 @@
++            if entry.is_symlink():
++                continue
+@@ -65 +65,2 @@
+-    sp = get_safe_path(path)
++    directory = await get_download_dir()
++    sp = get_safe_path(directory, path)
+@@ -68 +69 @@
+-    return {"path": path, "items": scan_dir(sp, DOWNLOAD_DIR)}
++    return {"path": path, "items": scan_dir(sp, directory)}
+@@ -72 +73,2 @@
+-    sp = get_safe_path(path)
++    directory = await get_download_dir()
++    sp = get_safe_path(directory, path)
+@@ -80 +82,2 @@
+-    sp = get_safe_path(path)
++    directory = await get_download_dir()
++    sp = get_safe_path(directory, path)
+@@ -94 +97,4 @@
+-    sp = get_safe_path(path)
++    directory = await get_download_dir()
++    sp = get_safe_path(directory, path)
++    if sp == os.path.realpath(directory):
++        raise HTTPException(status_code=400, detail="Use the archive cleanup action")
+@@ -101 +107 @@
+-        base = os.path.realpath(DOWNLOAD_DIR)
++        base = os.path.realpath(directory)
+@@ -119 +125,2 @@
+-    if not os.path.exists(DOWNLOAD_DIR):
++    directory = await get_download_dir()
++    if not os.path.exists(directory):
+@@ -122,2 +129,2 @@
+-    for entry in os.scandir(DOWNLOAD_DIR):
+-        if entry.is_dir():
++    for entry in os.scandir(directory):
++        if entry.is_dir(follow_symlinks=False):
+@@ -133 +140,2 @@
+-    sp = get_safe_path(path)
++    directory = await get_download_dir()
++    sp = get_safe_path(directory, path)
+@@ -140,10 +148,19 @@
+-    # Calculate size estimate first
+-    total_size = 0
+-    file_count = 0
+-    for root, dirs, files in os.walk(sp):
+-        for f in files:
+-            try:
+-                total_size += os.path.getsize(os.path.join(root, f))
+-                file_count += 1
+-            except OSError:
+-                pass
++    def archive_files():
++        if os.path.isfile(sp):
++            yield sp, os.path.basename(sp)
++            return
++        for directory, _, files in os.walk(sp):
++            for name in files:
++                path = os.path.join(directory, name)
++                if not os.path.islink(path) and os.path.isfile(path):
++                    yield path, os.path.relpath(path, os.path.dirname(sp))
++
++    class ZipBuffer(io.BytesIO):
++        def tell(self):
++            raise io.UnsupportedOperation("streaming ZIP")
++
++        def drain(self):
++            data = self.getvalue()
++            self.seek(0)
++            self.truncate()
++            return data
+@@ -152,25 +169,8 @@
+-        buffer = io.BytesIO()
+-        with zipfile.ZipFile(buffer, mode='w', compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
+-            if os.path.isfile(sp):
+-                zf.write(sp, os.path.basename(sp))
+-                buffer.seek(0)
+-                yield buffer.read()
+-                return
+-            for root, dirs, files in os.walk(sp):
+-                for file in files:
+-                    file_path = os.path.join(root, file)
+-                    arcname = os.path.relpath(file_path, os.path.dirname(sp))
+-                    try:
+-                        zf.write(file_path, arcname)
+-                        # Flush periodically to stream chunks
+-                        if buffer.tell() > 5 * 1024 * 1024:  # every 5MB
+-                            buffer.seek(0)
+-                            yield buffer.read()
+-                            buffer.seek(0)
+-                            buffer.truncate()
+-                    except (OSError, PermissionError):
+-                        continue
+-        buffer.seek(0)
+-        remaining = buffer.read()
+-        if remaining:
+-            yield remaining
++        with ZipBuffer() as buffer:
++            with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_STORED) as archive:
++                for path, name in archive_files():
++                    with open(path, "rb") as source, archive.open(name, "w", force_zip64=True) as member:
++                        while chunk := source.read(256 * 1024):
++                            member.write(chunk)
++                            yield buffer.drain()
++            yield buffer.drain()
+@@ -181,5 +181 @@
+-        headers={
+-            "Content-Disposition": f'attachment; filename="{zip_name}"',
+-            "X-File-Count": str(file_count),
+-            "X-Estimated-Size": str(total_size),
+-        }
++        headers={"Content-Disposition": f'attachment; filename="{zip_name}"'}
+@@ -189,0 +186 @@
++    directory = await get_download_dir()
+@@ -192,2 +189,2 @@
+-    if os.path.exists(DOWNLOAD_DIR):
+-        for root, dirs, files in os.walk(DOWNLOAD_DIR):
++    if os.path.exists(directory):
++        for root, dirs, files in os.walk(directory):
+--- a/backend/api/routes/jobs.py
++++ b/backend/api/routes/jobs.py
+@@ -4,0 +5 @@
++from urllib.parse import urlsplit
+@@ -22,0 +24,9 @@
++    try:
++        parsed_url = urlsplit(body.url)
++        valid_url = parsed_url.scheme in {"http", "https"} and parsed_url.hostname
++    except ValueError:
++        valid_url = False
++    if not valid_url:
++        raise HTTPException(status_code=422, detail="Enter an HTTP or HTTPS URL")
++    if body.tool not in {"auto", "gallery-dl", "yt-dlp"}:
++        raise HTTPException(status_code=422, detail="Invalid download tool")
+--- a/backend/api/routes/system.py
++++ b/backend/api/routes/system.py
+@@ -4,2 +4,2 @@
+-from fastapi import APIRouter
+-from core.database import DB_PATH
++from fastapi import APIRouter, HTTPException
++from core.database import DB_PATH, get_download_dir
+@@ -11 +11 @@
+-    download_dir = "/opt/snare/downloads"
++    download_dir = await get_download_dir()
+@@ -29,0 +30,9 @@
++    if "download_dir" in body:
++        path = body["download_dir"]
++        if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isdir(path) or not os.access(path, os.W_OK | os.X_OK):
++            raise HTTPException(status_code=422, detail="Select an existing writable download directory")
++        if os.path.commonpath([os.path.realpath(path), os.path.realpath(DB_PATH)]) == os.path.realpath(path):
++            raise HTTPException(status_code=422, detail="Keep service data outside the download directory")
++    if "max_concurrent" in body:
++        if str(body["max_concurrent"]) not in {str(n) for n in range(1, 11)}:
++            raise HTTPException(status_code=422, detail="Concurrent downloads must be between 1 and 10")
+--- a/backend/core/database.py
++++ b/backend/core/database.py
+@@ -4,0 +5,8 @@
++DEFAULT_DOWNLOAD_DIR = os.environ.get("SNARE_DOWNLOAD_DIR", "/opt/snare/downloads")
++
++
++async def get_download_dir():
++    async with aiosqlite.connect(DB_PATH) as db:
++        async with db.execute("SELECT value FROM settings WHERE key='download_dir'") as cur:
++            row = await cur.fetchone()
++    return row[0] if row else DEFAULT_DOWNLOAD_DIR
+@@ -41,2 +49 @@
+-                ('download_dir', '/opt/snare/downloads'),
+-                ('max_concurrent', '3'),
++                ('max_concurrent', '1'),
+@@ -45,0 +53,4 @@
++        await db.execute("INSERT OR IGNORE INTO settings VALUES ('download_dir', ?)", (DEFAULT_DOWNLOAD_DIR,))
++        await db.execute(
++            "UPDATE jobs SET status='error', error='Service restarted during download' WHERE status='running'"
++        )
+--- a/backend/core/downloader.py
++++ b/backend/core/downloader.py
+@@ -8 +8 @@
+-from core.database import DB_PATH
++from core.database import DB_PATH, get_download_dir
+@@ -64 +64 @@
+-    cookie_dir = "/opt/snare/data/cookies"
++    cookie_dir = os.path.join(os.path.dirname(DB_PATH), "cookies")
+@@ -84 +84 @@
+-    download_dir = await _get_setting("download_dir", "/opt/snare/downloads")
++    download_dir = await get_download_dir()
+@@ -145 +145 @@
+-    cmd.append(url)
++    cmd.extend(["--", url])
+@@ -156 +156 @@
+-    cmd.append(url)
++    cmd.extend(["--", url])
+--- a/backend/main.py
++++ b/backend/main.py
+@@ -5 +4,0 @@
+-from fastapi.middleware.cors import CORSMiddleware
+@@ -7 +6 @@
+-import os
++from pathlib import Path
+@@ -11 +10 @@
+-from core.queue_manager import QueueManager
++from core.queue_manager import queue_manager
+@@ -13 +12 @@
+-queue_manager = QueueManager()
++FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
+@@ -24,8 +22,0 @@
+-app.add_middleware(
+-    CORSMiddleware,
+-    allow_origins=["*"],
+-    allow_credentials=True,
+-    allow_methods=["*"],
+-    allow_headers=["*"],
+-)
+-
+@@ -37 +28 @@
+-app.mount("/static", StaticFiles(directory="/opt/snare/frontend/static"), name="static")
++app.mount("/static", StaticFiles(directory=FRONTEND / "static"), name="static")
+@@ -39 +30 @@
+-templates = Jinja2Templates(directory="/opt/snare/frontend/templates")
++templates = Jinja2Templates(directory=FRONTEND / "templates")
+@@ -46 +37 @@
+-    return templates.TemplateResponse("index.html", {"request": request})
++    return templates.TemplateResponse(request, "index.html")
+@@ -50 +41 @@
+-    return templates.TemplateResponse("index.html", {"request": request})
++    return templates.TemplateResponse(request, "index.html")

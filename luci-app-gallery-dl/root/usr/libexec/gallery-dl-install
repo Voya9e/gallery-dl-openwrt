@@ -11,6 +11,7 @@ flock -n 9 || exit 0
 stage=checking
 new_env=
 xdl_stage=
+snare_stage=
 status_file="$GDL_STATE/status"
 if [ "$1" = yt-dlp ]; then
 	stage=yt_dlp
@@ -25,6 +26,7 @@ set_status() {
 cleanup() {
 	code=$?
 	[ -z "$xdl_stage" ] || rm -rf "$xdl_stage"
+	[ -z "$snare_stage" ] || rm -rf "$snare_stage"
 	[ -z "$new_env" ] || rm -rf "$new_env"
 	if [ "$code" -eq 0 ]; then
 		set_status done
@@ -45,11 +47,12 @@ if [ "$1" = yt-dlp ]; then
 	[ -z "$yt_path" ] || exit 0
 	case "$yt_target" in
 		system)
-			apk update
-			apk add yt-dlp
+			apk --wait 60 update
+			apk --wait 60 add yt-dlp
 			/usr/bin/python3 -I -m yt_dlp --version
 			;;
 		managed)
+			umask 022
 			/usr/bin/python3 -I -m pip --isolated --python "$GDL_ENV/bin/python" install \
 				--disable-pip-version-check --no-cache-dir --only-binary=:all: \
 				--index-url https://pypi.org/simple yt-dlp
@@ -59,22 +62,28 @@ if [ "$1" = yt-dlp ]; then
 	exit 0
 fi
 
-needs_install || exit 0
+if ! needs_install; then
+	/etc/init.d/gallery-dl-webui start
+	exit 0
+fi
 
 stage=python
 set_status running
 if [ ! -x /usr/bin/python3 ] || ! /usr/bin/python3 -I -m pip --version >/dev/null 2>&1 ||
-   ! /usr/bin/python3 -I -c 'import venv' >/dev/null 2>&1 ||
+   ! /usr/bin/python3 -I -c 'import sqlite3, venv' >/dev/null 2>&1 ||
    [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
-	apk update
-	apk add python3 python3-pip python3-venv ca-bundle
+	apk --wait 60 update
+	apk --wait 60 add python3 python3-pip python3-venv python3-sqlite3 ca-bundle
 fi
 
+# Service users need to traverse the application and venv directories.
+umask 022
 mkdir -p "$GDL_HOME"
+chmod 0755 "$GDL_HOME"
 install_xdl=0
-install_server=0
+install_snare=0
 [ -n "$xdl" ] || install_xdl=1
-[ -n "$server" ] || install_server=1
+[ -n "$snare" ] || install_snare=1
 
 if [ "$install_xdl" -eq 1 ]; then
 	stage=xdlwui
@@ -92,7 +101,30 @@ if [ "$install_xdl" -eq 1 ]; then
 	test -n "$(find_xdlwui "$xdl_stage/xdlwui-$revision")"
 fi
 
-if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_server" -eq 1 ]; then
+if [ "$install_snare" -eq 1 ]; then
+	stage=snare
+	set_status running
+	if [ -e "$GDL_SNARE" ] || [ -L "$GDL_SNARE" ]; then
+		echo "Existing Snare directory is incomplete: $GDL_SNARE" >&2
+		exit 1
+	fi
+	if ! command -v patch >/dev/null 2>&1; then
+		apk --wait 60 update
+		apk --wait 60 add patch
+	fi
+	snare_stage="$(mktemp -d "$GDL_HOME/.snare.XXXXXX")"
+	snare_archive="$snare_stage/snare.tar.gz"
+	snare_revision=0af91c04eab31bdf448e118be9ff72a90d798917
+	uclient-fetch -O "$snare_archive" "https://codeload.github.com/jermsmit/snare/tar.gz/$snare_revision"
+	printf '%s  %s\n' 287c0015893c4fc4165aed933f42666e98c1e0c99d360aec377bc37bf1956d91 "$snare_archive" | sha256sum -c -
+	tar -xzf "$snare_archive" -C "$snare_stage"
+	snare_source="$snare_stage/snare-$snare_revision"
+	(cd "$snare_source" && patch -p1 < /usr/libexec/gallery-dl-snare.patch)
+	printf '%s\n' "$snare_revision" > "$snare_source/.openwrt-revision"
+	test -n "$(find_snare "$snare_source")"
+fi
+
+if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -eq 1 ]; then
 	stage=packages
 	set_status running
 	if [ -e "$GDL_ENV" ] && [ ! -L "$GDL_ENV" ]; then
@@ -112,22 +144,31 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_server" 
 	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
 		set -- "$@" 'Flask>=3,<4' 'Flask-SocketIO>=5.3,<6' 'simple-websocket>=1,<2'
 	fi
-	case "$install_server:$server" in
-		1:*|0:"$GDL_ENV"/*) set -- "$@" 'gallery-dl-server==0.8.1' ;;
-	esac
+	if [ "$install_snare" -eq 1 ] || [ "$snare" = "$GDL_SNARE" ]; then
+		set -- "$@" 'fastapi>=0.115.14,<1' 'uvicorn>=0.34.3,<1' 'aiosqlite>=0.20,<1' \
+			'pydantic>=2.11.7,<3' 'Jinja2>=3.1.6,<4'
+		command -v ffmpeg >/dev/null 2>&1 || { apk --wait 60 update; apk --wait 60 add ffmpeg; }
+	fi
 	yt_saved_version="$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)"
-	[ -z "$yt_saved_version" ] || set -- "$@" "yt-dlp==$yt_saved_version"
+	if [ -n "$yt_saved_version" ]; then
+		set -- "$@" "yt-dlp==$yt_saved_version"
+	elif [ "$install_snare" -eq 1 ] || [ "$snare" = "$GDL_SNARE" ]; then
+		set -- "$@" yt-dlp
+	fi
 	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" install \
 		--disable-pip-version-check --no-cache-dir --only-binary=:all: \
 		--index-url https://pypi.org/simple "$@"
 	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" check
 	"$new_env/bin/python" -I -m gallery_dl --version
-	case "$install_server:$server" in
-		1:*|0:"$GDL_ENV"/*) "$new_env/bin/python" -I -m gallery_dl_server --help >/dev/null ;;
-	esac
+	if [ "$install_snare" -eq 1 ] || [ "$snare" = "$GDL_SNARE" ]; then
+		"$new_env/bin/python" -BI -c 'import sys; sys.path.insert(0, sys.argv[1]); from main import app' \
+			"${snare_source:-$snare}/backend"
+		"$new_env/bin/python" -I -m yt_dlp --version
+	fi
 	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
 		"$new_env/bin/python" -I -c 'import flask, flask_socketio, simple_websocket'
 	fi
+	chmod 0755 "$new_env"
 	ln -s "${new_env##*/}" "$new_env/current"
 	/usr/bin/python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
 		"$new_env/current" "$GDL_ENV"
@@ -140,6 +181,15 @@ if [ "$install_xdl" -eq 1 ]; then
 	/usr/bin/python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
 		"$xdl_stage/xdlwui-$revision" "$GDL_XDL"
 fi
+if [ "$install_snare" -eq 1 ]; then
+	stage=snare
+	set_status running
+	/usr/bin/python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
+		"$snare_source" "$GDL_SNARE"
+fi
 stage=checking
 scan_components
-! needs_install
+! needs_install || exit 1
+stage=webui
+set_status running
+/etc/init.d/gallery-dl-webui start
