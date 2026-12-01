@@ -38,6 +38,8 @@ web_python() {
 	esac
 	for candidate do
 		[ -n "$candidate" ] && valid_venv "$candidate" || continue
+		# A new managed venv must change procd's command even when the public link stays the same.
+		candidate="$(readlink -f "$candidate")" || continue
 		printf '%s\n' "$candidate/bin/python"
 		return
 	done
