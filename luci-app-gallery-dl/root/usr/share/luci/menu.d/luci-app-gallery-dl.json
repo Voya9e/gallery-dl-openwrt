@@ -1,0 +1,8 @@
+{
+  "admin/services/gallery-dl": {
+    "title": "gallery-dl",
+    "order": 85,
+    "action": { "type": "view", "path": "gallery-dl/manager" },
+    "depends": { "acl": [ "luci-app-gallery-dl" ], "uci": { "gallery-dl": true } }
+  }
+}
