@@ -64,7 +64,8 @@ jobs:
           cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"
           release=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' "$package/Makefile")
           test -n "$release"
-          sed -i "s/^PKG_RELEASE:=$release\$/PKG_RELEASE:=$release.$GITHUB_RUN_NUMBER/" "$package/Makefile"
+          build_release=$((10#$release + GITHUB_RUN_NUMBER))
+          sed -i "s/^PKG_RELEASE:=$release\$/PKG_RELEASE:=$build_release/" "$package/Makefile"
           printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\n' >> .config
           make defconfig
           grep -qx 'CONFIG_PACKAGE_luci-app-gallery-dl=m' .config
