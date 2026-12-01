@@ -301,12 +301,11 @@ return view.extend({
 			var statusBody = E('div', {});
 			var installNotice = E('p', { 'role': 'status' });
 			var pollTimer;
-			var ytJob;
-			var ytPending = false;
+			var lastYtRequest;
+			var ytRequestPending = false;
 			var ytState = E('span', { 'role': 'status' });
 			var ytEnv = E('code', {});
-			var ytButton = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-action' }, '安装 yt-dlp');
-			var ytRow = E('div', { 'class': 'gdl-yt' }, [E('strong', {}, 'yt-dlp'), ytState, ytEnv, ytButton]);
+			var ytRow = E('div', { 'class': 'gdl-yt' }, [E('strong', {}, 'yt-dlp'), ytState, ytEnv]);
 			var pillsWrap = E('div', { 'style': 'display: contents;' });
 			var refreshBtn = E('button', {
 				'type': 'button',
@@ -321,23 +320,24 @@ return view.extend({
 				}, delay);
 			}
 
-			function renderYtDlp(result, mainJob) {
-				ytJob = result && result.yt_dlp;
+			function renderYtDlp(ytJob, needsBase) {
 				ytRow.hidden = !ytJob;
 				if (!ytJob)
 					return;
 				ytEnv.textContent = ytJob.environment || '';
 				ytEnv.hidden = !ytJob.environment;
-				ytButton.hidden = !data[3] || !ytJob.installable || ytJob.installed;
-				ytButton.disabled = ytPending || ytJob.state === 'running' || mainJob.state === 'running';
+				if (ytJob.installed && lastYtRequest === ytJob.environment)
+					lastYtRequest = undefined;
 				if (!ytJob.environment)
 					ytState.textContent = '当前 Python 环境不可用';
 				else if (ytJob.installed)
 					ytState.textContent = ytJob.version ? '已安装 ' + ytJob.version : '已安装';
 				else if (ytJob.state === 'running')
 					ytState.textContent = '正在安装…';
-				else if (ytJob.state === 'failed')
-					ytState.textContent = '安装失败，可重试';
+				else if (ytJob.state === 'failed' || lastYtRequest === ytJob.environment)
+					ytState.textContent = '安装未完成，点击“重新检测”可重试';
+				else if (needsBase && data[3] && ytJob.installable)
+					ytState.textContent = '等待基础组件安装完成';
 				else
 					ytState.textContent = ytJob.installable ? '未安装' : '未安装，请在此虚拟环境中手动安装';
 			}
@@ -347,8 +347,9 @@ return view.extend({
 				renderStatusBody(statusBody, pillsWrap, result,
 					uci.get('gallery-dl', 'main') || {});
 				var job = result ? (result.installation || {}) : {};
+				var ytJob = result && result.yt_dlp;
 				var step = installSteps[job.stage] || '检查组件';
-				renderYtDlp(result, job);
+				renderYtDlp(ytJob, result && result.needs_install);
 				if (job.state === 'running' || (ytJob && ytJob.state === 'running'))
 					pollStatus(2000);
 				if (job.state === 'running') {
@@ -383,30 +384,45 @@ return view.extend({
 				});
 			}
 
-			ytButton.addEventListener('click', function() {
-				ytPending = true;
-				ytButton.disabled = true;
+			function installYtDlpIfMissing(ytJob, retry) {
+				if (ytRequestPending || !data[3] || !ytJob || !ytJob.environment ||
+				    !ytJob.installable || ytJob.installed)
+					return;
+				if (!retry && (ytJob.state === 'failed' || lastYtRequest === ytJob.environment))
+					return;
+
+				lastYtRequest = ytJob.environment;
+				ytRequestPending = true;
 				ytState.textContent = '正在启动安装…';
-				callInstallYtDlp(ytJob.environment).then(function(accepted) {
+				return callInstallYtDlp(ytJob.environment).then(function(accepted) {
 					if (!accepted)
-						throw new Error('Install request rejected');
+						return callStatus().catch(function() { return null; }).then(renderDetection);
 					pollStatus(1000);
 				}).catch(function() {
 					ytState.textContent = '无法启动安装，请重新检测后重试';
-					ytButton.disabled = false;
 				}).finally(function() {
-					ytPending = false;
+					ytRequestPending = false;
 				});
-			});
+			}
 
-			function checkStatus(autoInstall, retry) {
+			function installDetectedComponents(result, installBase, retry) {
+				if (!result || (result.installation || {}).state === 'running' ||
+				    (result.yt_dlp || {}).state === 'running')
+					return;
+				if (result.needs_install) {
+					if (installBase)
+						return installIfMissing(result, retry);
+					return;
+				}
+				return installYtDlpIfMissing(result.yt_dlp, retry);
+			}
+
+			function checkStatus(installBase, retry) {
 				return callStatus().catch(function() { return null; }).then(function(result) {
 					renderDetection(result);
-					if (autoInstall)
-						return Promise.resolve(installIfMissing(result, retry)).then(function() {
-							return result;
-						});
-					return result;
+					return Promise.resolve(installDetectedComponents(result, installBase, retry)).then(function() {
+						return result;
+					});
 				});
 			}
 
@@ -423,7 +439,7 @@ return view.extend({
 			});
 
 			renderDetection(status);
-			installIfMissing(status, false);
+			installDetectedComponents(status, true, false);
 
 			var panel = E('section', { 'class': 'cbi-section gdl-wrap' }, [
 				E('div', { 'class': 'gdl-bar' }, [
