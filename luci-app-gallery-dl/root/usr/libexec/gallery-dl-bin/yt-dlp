@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# Use the same Python environment as the Web UI and enable the packaged runtime.
+exec "${GDL_YTDLP_PYTHON:?Missing Web UI Python environment}" -I -m yt_dlp \
+	--js-runtimes quickjs:/usr/bin/qjs "$@"

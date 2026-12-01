@@ -41,10 +41,41 @@ trap 'exit 1' HUP INT TERM
 set_status running
 scan_components
 
+prepare_ytdlp_runtime() {
+	local env="$1" requirement
+	ytdlp_runtime_ready "$env" && return 0
+	stage=youtube_runtime
+	set_status running
+	[ -x /usr/bin/qjs ] || apk --wait 60 add quickjs || return 1
+	# Resolve the exact EJS constraint from this yt-dlp release, including pinned upgrades.
+	requirement="$("$env/bin/python" -I -c '
+from importlib.metadata import requires
+requirements = requires("yt-dlp") or []
+match = next((r.split(";")[0].strip() for r in requirements if r.startswith("yt-dlp-ejs")), None)
+if not match:
+    raise SystemExit("This yt-dlp release does not declare an EJS dependency")
+print(match)
+')" || return 1
+	if ! /usr/bin/python3 -I -m pip --version >/dev/null 2>&1; then
+		apk --wait 60 add python3-pip || return 1
+	fi
+	umask 022
+	/usr/bin/python3 -I -m pip --isolated --python "$env/bin/python" install \
+		--disable-pip-version-check --no-cache-dir --only-binary=:all: \
+		--index-url https://pypi.org/simple "$requirement" || return 1
+	"$env/bin/python" -I -c 'import yt_dlp_ejs' || return 1
+	/usr/bin/qjs -e 'console.log("QuickJS ready")' || return 1
+	metadata_version "$env"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA \
+		> "$env/.youtube-runtime-version"
+}
+
 if [ "$1" = yt-dlp ]; then
 	scan_yt_dlp
 	[ -n "$yt_target" ] && [ "$yt_target" = "$2" ] || exit 1
-	[ -z "$yt_path" ] || exit 0
+	if [ -n "$yt_path" ]; then
+		[ "$yt_target" != managed ] || prepare_ytdlp_runtime "$GDL_ENV"
+		exit 0
+	fi
 	case "$yt_target" in
 		system)
 			apk --wait 60 update
@@ -57,9 +88,16 @@ if [ "$1" = yt-dlp ]; then
 				--disable-pip-version-check --no-cache-dir --only-binary=:all: \
 				--index-url https://pypi.org/simple yt-dlp
 			"$GDL_ENV/bin/python" -I -m yt_dlp --version
+			prepare_ytdlp_runtime "$GDL_ENV"
 			;;
 	esac
 	exit 0
+fi
+
+# Existing managed environments need migration even when all Web UIs are present.
+if managed_venv &&
+   [ -n "$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)" ]; then
+	prepare_ytdlp_runtime "$GDL_ENV"
 fi
 
 if ! needs_install; then
@@ -160,6 +198,9 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 		--index-url https://pypi.org/simple "$@"
 	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" check
 	"$new_env/bin/python" -I -m gallery_dl --version
+	if [ -n "$yt_saved_version" ] || [ "$install_snare" -eq 1 ] || [ "$snare" = "$GDL_SNARE" ]; then
+		prepare_ytdlp_runtime "$new_env"
+	fi
 	if [ "$install_snare" -eq 1 ] || [ "$snare" = "$GDL_SNARE" ]; then
 		"$new_env/bin/python" -BI -c 'import sys; sys.path.insert(0, sys.argv[1]); from main import app' \
 			"${snare_source:-$snare}/backend"

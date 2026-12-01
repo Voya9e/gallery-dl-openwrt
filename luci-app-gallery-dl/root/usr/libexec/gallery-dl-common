@@ -165,8 +165,19 @@ scan_components() {
 		/root/.local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA)"
 }
 
+ytdlp_runtime_ready() {
+	local env="${1:-$GDL_ENV}" version
+	version="$(metadata_version "$env"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)"
+	[ -n "$version" ] && [ -x /usr/bin/qjs ] &&
+		[ -n "$(metadata_version "$env"/lib/python*/site-packages/yt_dlp_ejs-*.dist-info/METADATA)" ] &&
+		[ "$(cat "$env/.youtube-runtime-version" 2>/dev/null)" = "$version" ]
+}
+
 needs_install() {
 	[ ! -x /usr/bin/python3 ] || [ -z "$gallery_version" ] ||
-		[ -z "$xdl" ] || [ -z "$snare" ]
+		[ -z "$xdl" ] || [ -z "$snare" ] ||
+		{ managed_venv &&
+			[ -n "$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)" ] &&
+			! ytdlp_runtime_ready; }
 }
 

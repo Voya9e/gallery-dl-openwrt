@@ -21,6 +21,8 @@ apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.1-r1.apk
 
 插件管理的组件共用 `/opt/gallery-dl-openwrt/venv`。Snare 安装时检测并补齐 yt-dlp 和 FFmpeg。Snare 的 SQLite 历史、Cookie 和默认下载目录位于 `/opt/gallery-dl-openwrt/snare-data`。手动指定已有的 xdlwui 目录时，运行用户 `gdl-xdl` 需要源码读取权限，以及 `config`、`downloads`、`logs` 的访问和写入权限。自定义 Snare 源码目录需包含本仓库的 OpenWrt 适配，运行用户为 `gdl-snare`。
 
+插件依赖 QuickJS，并通过 Web UI 专用的 yt-dlp 启动脚本启用它。新建和升级插件管理的 Python 环境时，安装器会读取该环境中 yt-dlp 声明的 EJS 版本约束，安装匹配的 `yt-dlp-ejs`。升级插件也会自动检查并修复保留的托管环境。自行指定的 Python 环境需配齐相同依赖。YouTube 要求登录验证时，仍需在任务中选择有效的 Cookie 配置。
+
 升级时会继续读取旧版 `server_port` 作为 Snare 的端口，直至在 LuCI 保存 Snare 设置。旧版 gallery-dl-server 的数据仍在原处。如果曾独立启用 gallery-dl-server 并且仍占用该端口，请停止旧服务或修改 Snare 的端口。既有 xdlwui 的配置、日志和下载继续使用原目录。
 
 ## 下载目录

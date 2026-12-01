@@ -29,6 +29,7 @@ jobs:
           for script in luci-app-gallery-dl/root/etc/init.d/* \
             luci-app-gallery-dl/root/usr/libexec/gallery-dl-common \
             luci-app-gallery-dl/root/usr/libexec/gallery-dl-install \
+            luci-app-gallery-dl/root/usr/libexec/gallery-dl-bin/yt-dlp \
             luci-app-gallery-dl/root/usr/libexec/rpcd/gallery-dl; do
             sh -n "$script"
           done
@@ -65,7 +66,7 @@ jobs:
             -e 's#https://git.openwrt.org/project/luci.git#https://github.com/openwrt/luci.git#' \
             feeds.conf
           ./scripts/feeds update base packages luci
-          ./scripts/feeds install luci-base rpcd jshn cgi-io
+          ./scripts/feeds install luci-base rpcd jshn cgi-io quickjs
 
           package=package/luci-app-gallery-dl
           cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"
@@ -90,6 +91,7 @@ jobs:
           diff -r "$package/root/usr" "$unpacked/usr"
           test -x "$unpacked/usr/libexec/rpcd/gallery-dl"
           test -x "$unpacked/etc/init.d/gallery-dl-webui"
+          test -x "$unpacked/usr/libexec/gallery-dl-bin/yt-dlp"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp "${packages[0]}" "$GITHUB_WORKSPACE/dist/"
