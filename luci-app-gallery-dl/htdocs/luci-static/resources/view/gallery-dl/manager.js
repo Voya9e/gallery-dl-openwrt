@@ -12,6 +12,89 @@ var callStatus = rpc.declare({
 	reject: true
 });
 
+var STYLES = [
+	'.gdl-wrap { margin-bottom: 1.25rem; }',
+	'.gdl-bar {',
+	'  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;',
+	'  gap: 0.75rem 1rem; margin-bottom: 1rem;',
+	'}',
+	'.gdl-bar-title { margin: 0; font-size: 1.05rem; font-weight: 600; }',
+	'.gdl-bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }',
+	'.gdl-pill {',
+	'  display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.28rem 0.68rem;',
+	'  border-radius: 999px; font-size: 0.82rem; font-weight: 500;',
+	'  border: 1px solid var(--border-color-medium, rgba(128,128,128,0.22));',
+	'  background: var(--background-color-high, rgba(128,128,128,0.06));',
+	'}',
+	'.gdl-pill-label { opacity: 0.7; }',
+	'.gdl-pill-val { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; }',
+	'.gdl-grid {',
+	'  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));',
+	'  gap: 1rem;',
+	'}',
+	'.gdl-card {',
+	'  display: flex; flex-direction: column; justify-content: space-between;',
+	'  min-width: 0; border-radius: 10px; padding: 1.1rem 1.2rem;',
+	'  border: 1px solid var(--border-color-medium, rgba(128,128,128,0.24));',
+	'  background: var(--background-color-high, rgba(128,128,128,0.03));',
+	'  transition: border-color 0.18s ease, box-shadow 0.18s ease;',
+	'}',
+	'.gdl-card:hover {',
+	'  border-color: var(--primary, #3b82f6);',
+	'  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);',
+	'}',
+	'.gdl-card-head {',
+	'  display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem;',
+	'  margin-bottom: 0.9rem;',
+	'}',
+	'.gdl-app-info { display: flex; align-items: center; gap: 0.7rem; min-width: 0; }',
+	'.gdl-app-icon {',
+	'  width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0;',
+	'  display: flex; align-items: center; justify-content: center;',
+	'  background: rgba(59, 130, 246, 0.12); color: var(--primary, #2563eb);',
+	'}',
+	'.gdl-app-name { margin: 0; font-size: 1.02rem; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }',
+	'.gdl-app-desc { margin: 0.15rem 0 0; font-size: 0.82rem; opacity: 0.72; }',
+	'.gdl-badge {',
+	'  display: inline-flex; align-items: center; gap: 0.35rem; flex-shrink: 0;',
+	'  padding: 0.22rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600;',
+	'}',
+	'.gdl-badge-ok { background: rgba(16, 185, 129, 0.14); color: #059669; }',
+	'.gdl-badge-miss { background: rgba(245, 158, 11, 0.14); color: #d97706; }',
+	'.gdl-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }',
+	'.gdl-meta { display: flex; flex-direction: column; gap: 0.55rem; margin-bottom: 0.95rem; }',
+	'.gdl-meta-row { display: flex; flex-direction: column; gap: 0.2rem; }',
+	'.gdl-meta-label { font-size: 0.76rem; opacity: 0.65; letter-spacing: 0.02em; }',
+	'.gdl-code {',
+	'  display: block; padding: 0.38rem 0.6rem; border-radius: 6px; font-size: 0.82rem;',
+	'  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;',
+	'  background: rgba(128, 128, 128, 0.09); word-break: break-all; line-height: 1.4;',
+	'}',
+	'.gdl-card-foot {',
+	'  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;',
+	'  padding-top: 0.75rem; border-top: 1px solid var(--border-color-low, rgba(128,128,128,0.16));',
+	'}',
+	'.gdl-version { font-size: 0.82rem; opacity: 0.75; }',
+	'.gdl-btn-open {',
+	'  display: inline-flex; align-items: center; gap: 0.35rem;',
+	'  text-decoration: none !important; font-weight: 500; margin-left: auto;',
+	'}',
+	'.gdl-error {',
+	'  margin-bottom: 1rem; padding: 0.85rem 1rem; border-radius: 8px; font-size: 0.88rem;',
+	'  background: rgba(239, 68, 68, 0.12); color: #dc2626;',
+	'  border: 1px solid rgba(239, 68, 68, 0.28);',
+	'}'
+].join('\n');
+
+function injectStyles() {
+	if (document.getElementById('gallery-dl-manager-styles'))
+		return;
+	var style = document.createElement('style');
+	style.id = 'gallery-dl-manager-styles';
+	style.textContent = STYLES;
+	document.head.appendChild(style);
+}
+
 function webUrl(port, path) {
 	var url = new URL(window.location.href);
 	url.protocol = 'http:';
@@ -22,24 +105,117 @@ function webUrl(port, path) {
 	return url.href;
 }
 
-function serviceRow(name, description, state, port, path) {
+function makeIcon(svgPath) {
+	var ns = 'http://www.w3.org/2000/svg';
+	var svg = document.createElementNS(ns, 'svg');
+	svg.setAttribute('aria-hidden', 'true');
+	svg.setAttribute('width', '18');
+	svg.setAttribute('height', '18');
+	svg.setAttribute('viewBox', '0 0 24 24');
+	svg.setAttribute('fill', 'none');
+	svg.setAttribute('stroke', 'currentColor');
+	svg.setAttribute('stroke-width', '2');
+	svg.setAttribute('stroke-linecap', 'round');
+	svg.setAttribute('stroke-linejoin', 'round');
+	var p = document.createElementNS(ns, 'path');
+	p.setAttribute('d', svgPath);
+	svg.appendChild(p);
+	return svg;
+}
+
+function serviceCard(name, description, iconPath, state, port, path) {
 	state = state || {};
-	return E('tr', { 'class': 'tr' }, [
-		E('td', { 'class': 'td' }, [E('strong', {}, name), E('div', {}, description)]),
-		E('td', { 'class': 'td' }, state.installed ? '已检测到' : '未检测到'),
-		E('td', { 'class': 'td' }, [
-			E('div', {}, state.path || '—'),
-			state.version ? E('small', {}, '版本 ' + state.version) : ''
+	var installed = state.installed === true;
+	var detectionFailed = state.installed == null;
+	var targetUrl = webUrl(port, path);
+
+	return E('div', { 'class': 'gdl-card' }, [
+		E('div', {}, [
+			E('div', { 'class': 'gdl-card-head' }, [
+				E('div', { 'class': 'gdl-app-info' }, [
+					E('div', { 'class': 'gdl-app-icon' }, [makeIcon(iconPath)]),
+					E('div', {}, [
+						E('h4', { 'class': 'gdl-app-name' }, name),
+						E('p', { 'class': 'gdl-app-desc' }, description)
+					])
+				]),
+				E('span', {
+					'class': 'gdl-badge ' + (installed ? 'gdl-badge-ok' : detectionFailed ? '' : 'gdl-badge-miss')
+				}, [
+					E('span', { 'class': 'gdl-dot' }),
+					installed ? '已检测到' : detectionFailed ? '状态未知' : '未检测到'
+				])
+			]),
+			E('div', { 'class': 'gdl-meta' }, [
+				E('div', { 'class': 'gdl-meta-row' }, [
+					E('span', { 'class': 'gdl-meta-label' }, '检测路径'),
+					E('code', { 'class': 'gdl-code' }, state.path || '—')
+				]),
+				E('div', { 'class': 'gdl-meta-row' }, [
+					E('span', { 'class': 'gdl-meta-label' }, '网页入口'),
+					E('code', { 'class': 'gdl-code' }, targetUrl)
+				])
+			])
 		]),
-		E('td', { 'class': 'td' }, [
+		E('div', { 'class': 'gdl-card-foot' }, [
+			state.version ? E('span', { 'class': 'gdl-version' }, '版本 ' + state.version) : '',
 			E('a', {
-				'class': 'btn cbi-button cbi-button-action',
-				'href': webUrl(port, path),
+				'class': 'btn cbi-button gdl-btn-open ' + (installed ? 'cbi-button-action' : ''),
+				'href': targetUrl,
 				'target': '_blank',
 				'rel': 'noopener noreferrer'
-			}, '打开 Web UI')
+			}, installed ? '打开 Web UI ↗' : '尝试打开 ↗')
 		])
 	]);
+}
+
+function renderEnvPills(pillsWrap, status) {
+	while (pillsWrap.firstChild)
+		pillsWrap.removeChild(pillsWrap.firstChild);
+	if (!status)
+		return;
+	pillsWrap.appendChild(E('span', { 'class': 'gdl-pill' }, [
+		E('span', { 'class': 'gdl-pill-label' }, 'Python'),
+		E('span', { 'class': 'gdl-pill-val' }, status.python || '未检测到')
+	]));
+	pillsWrap.appendChild(E('span', { 'class': 'gdl-pill' }, [
+		E('span', { 'class': 'gdl-pill-label' }, 'gallery-dl'),
+		E('span', { 'class': 'gdl-pill-val' }, status.gallery_dl || '版本未知')
+	]));
+}
+
+function renderStatusBody(container, pillsWrap, status, settings) {
+	renderEnvPills(pillsWrap, status);
+
+	while (container.firstChild)
+		container.removeChild(container.firstChild);
+
+	if (!status) {
+		container.appendChild(E('div', { 'class': 'gdl-error', 'role': 'status' },
+			'无法读取安装状态，请检查 rpcd 服务是否正常运行后点击“重新检测”。'));
+	}
+	status = status || {};
+
+	container.appendChild(E('div', { 'class': 'gdl-grid' }, [
+		serviceCard(
+			'xdlwui',
+			'X 帖子、账号媒体与收藏下载',
+			'M4 4l11.733 16h4.267l-11.733 -16z M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772',
+			status.xdlwui,
+			settings.xdl_port || '5000',
+			'/'
+		),
+		serviceCard(
+			'gallery-dl-server',
+			'其他受支持平台的媒体下载',
+			'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3',
+			status.server,
+			settings.server_port || '9080',
+			'/gallery-dl'
+		)
+	]));
+	container.appendChild(E('p', { 'class': 'cbi-section-descr' },
+		'安装检测仅检查文件。应用端口设置后，点击“重新检测”更新网页入口。'));
 }
 
 function validDirectory(section, value) {
@@ -55,11 +231,14 @@ return view.extend({
 	},
 
 	render: function(data) {
+		injectStyles();
+
 		var status = data[1];
 		var settings = uci.get('gallery-dl', 'main') || {};
 		var map = new form.Map('gallery-dl', 'gallery-dl',
-			'检查现有下载前端。保存路径和端口后，刷新页面重新检测。');
-		var section = map.section(form.NamedSection, 'main', 'settings', '检测设置');
+			'gallery-dl is a command-line program to download image galleries and collections from several image hosting sites.');
+		var section = map.section(form.NamedSection, 'main', 'settings', '路径与端口设置');
+
 		var option = section.option(form.Value, 'xdl_dir', 'xdlwui 源码目录',
 			'包含 app.py、templates 和 static 的绝对路径。留空时检查常用目录。');
 		option.placeholder = '/opt/xdlwui';
@@ -86,35 +265,42 @@ return view.extend({
 		option.rmempty = false;
 
 		return map.render().then(function(node) {
-			var panel = E('section', { 'class': 'cbi-section' }, [
-				E('h3', {}, '安装检测'),
-				E('button', {
-					'type': 'button',
-					'class': 'btn cbi-button',
-					'click': ui.createHandlerFn(window, function() { window.location.reload(); })
-				}, '重新检测')
+			var statusBody = E('div', {});
+			var pillsWrap = E('div', { 'style': 'display: contents;' });
+			var refreshBtn = E('button', {
+				'type': 'button',
+				'class': 'btn cbi-button cbi-button-apply'
+			}, '重新检测');
+
+			refreshBtn.addEventListener('click', function() {
+				refreshBtn.disabled = true;
+				refreshBtn.textContent = '检测中...';
+				statusBody.setAttribute('aria-busy', 'true');
+				callStatus().catch(function() { return null; }).then(function(result) {
+					var latestSettings = uci.get('gallery-dl', 'main') || {};
+					renderStatusBody(statusBody, pillsWrap, result, latestSettings);
+				}).finally(function() {
+					statusBody.removeAttribute('aria-busy');
+					refreshBtn.disabled = false;
+					refreshBtn.textContent = '重新检测';
+				});
+			});
+
+			renderStatusBody(statusBody, pillsWrap, status, settings);
+
+			var panel = E('section', { 'class': 'cbi-section gdl-wrap' }, [
+				E('div', { 'class': 'gdl-bar' }, [
+					E('h3', { 'class': 'gdl-bar-title' }, '安装检测'),
+					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn])
+				]),
+				statusBody
 			]);
-			if (status) {
-				panel.appendChild(E('p', {},
-					'Python：' + (status.python || '未检测到') +
-					'　gallery-dl：' + (status.gallery_dl || '版本未知')));
-				panel.appendChild(E('table', { 'class': 'table' }, [
-					E('tr', { 'class': 'tr table-titles' }, [
-						E('th', { 'class': 'th' }, '应用'),
-						E('th', { 'class': 'th' }, '安装文件'),
-						E('th', { 'class': 'th' }, '检测路径'),
-						E('th', { 'class': 'th' }, '网页入口')
-					]),
-					serviceRow('xdlwui', 'X 帖子、账号媒体与收藏',
-						status.xdlwui, settings.xdl_port || '5000', '/'),
-					serviceRow('gallery-dl-server', '其他受支持的平台',
-						status.server, settings.server_port || '9080', '/gallery-dl')
-				]));
-				panel.appendChild(E('p', {}, '端口仅用于生成网页入口。安装检测按文件判断。'));
-			} else {
-				panel.appendChild(E('p', {}, '无法读取安装状态。请检查 rpcd 并重新检测。'));
-			}
-			node.insertBefore(panel, node.firstChild);
+
+			var firstSection = node.querySelector('.cbi-section');
+			if (firstSection)
+				firstSection.before(panel);
+			else
+				node.appendChild(panel);
 			return node;
 		});
 	}
