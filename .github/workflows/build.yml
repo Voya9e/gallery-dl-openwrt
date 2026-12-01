@@ -22,6 +22,8 @@ jobs:
     outputs:
       package_version: ${{ steps.package.outputs.version }}
     env:
+      # Build 14 still uses 0.2.2 and the previous revision formula.
+      VERSION_BASE_RUN: '15'
       SDK_URL: https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/openwrt-sdk-25.12.5-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
       SDK_SHA256: ff4a38a397caa2cfe1c39e18f84ddede14878221b3593c3f2c4cfe24e3ec4c25
 
@@ -86,9 +88,18 @@ jobs:
           version=$(sed -n 's/^PKG_VERSION:=//p' "$package/Makefile")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           release=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' "$package/Makefile")
-          test -n "$release"
-          build_release=$((10#$release + GITHUB_RUN_NUMBER))
-          sed -i "s/^PKG_RELEASE:=$release\$/PKG_RELEASE:=$build_release/" "$package/Makefile"
+          [[ "$release" =~ ^[1-9]$ ]]
+          if (( GITHUB_RUN_NUMBER < VERSION_BASE_RUN )); then
+            echo "Build number predates the version baseline" >&2
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$version"
+          revision_index=$((release - 1 + GITHUB_RUN_NUMBER - VERSION_BASE_RUN))
+          version="$major.$minor.$((10#$patch + revision_index / 9))"
+          build_release=$((revision_index % 9 + 1))
+          sed -i \
+            -e "s/^PKG_VERSION:=.*/PKG_VERSION:=$version/" \
+            -e "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$build_release/" "$package/Makefile"
           printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\n' >> .config
           make defconfig
           grep -qx 'CONFIG_PACKAGE_luci-app-gallery-dl=m' .config
