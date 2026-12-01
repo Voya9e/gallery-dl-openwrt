@@ -162,7 +162,8 @@ if [ "$install_snare" -eq 1 ]; then
 	test -n "$(find_snare "$snare_source")"
 fi
 
-if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -eq 1 ]; then
+if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -eq 1 ] ||
+   managed_gallery_needs_update; then
 	stage=packages
 	set_status running
 	if [ -e "$GDL_ENV" ] && [ ! -L "$GDL_ENV" ]; then
@@ -178,7 +179,7 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 	fi
 	new_env="$(mktemp -d "$GDL_HOME/.venv.XXXXXX")"
 	/usr/bin/python3 -I -m venv --without-pip "$new_env"
-	set -- 'gallery-dl==1.32.21'
+	set -- "gallery-dl @ https://codeberg.org/mikf/gallery-dl/archive/$GDL_REVISION.tar.gz#sha256=$GDL_SOURCE_SHA256"
 	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
 		set -- "$@" 'Flask>=3,<4' 'Flask-SocketIO>=5.3,<6' 'simple-websocket>=1,<2'
 	fi
@@ -209,6 +210,7 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
 		"$new_env/bin/python" -I -c 'import flask, flask_socketio, simple_websocket'
 	fi
+	printf '%s\n' "$GDL_REVISION" > "$new_env/.gallery-dl-revision"
 	chmod 0755 "$new_env"
 	ln -s "${new_env##*/}" "$new_env/current"
 	/usr/bin/python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \

@@ -4,6 +4,8 @@ GDL_XDL="$GDL_HOME/xdlwui"
 GDL_SNARE="$GDL_HOME/snare"
 GDL_SNARE_DATA="$GDL_HOME/snare-data"
 GDL_STATE=/var/run/gallery-dl-openwrt
+GDL_REVISION=23d3eeb325fb9e0438d5fb70519c5ecac0ee11d5
+GDL_SOURCE_SHA256=88e291e5ead0a17b8f9bc26eab7b49fc3ce50b90d43bf652d333872c64160826
 
 find_xdlwui() {
 	local candidate
@@ -95,6 +97,13 @@ managed_venv() {
 	esac
 }
 
+managed_gallery_needs_update() {
+	managed_venv && {
+		[ "$(cat "$GDL_ENV/.gallery-dl-revision" 2>/dev/null)" != "$GDL_REVISION" ] ||
+		[ -z "$(metadata_version "$GDL_ENV"/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA)" ];
+	}
+}
+
 scan_yt_dlp() {
 	local site version
 	yt_env=
@@ -175,7 +184,7 @@ ytdlp_runtime_ready() {
 
 needs_install() {
 	[ ! -x /usr/bin/python3 ] || [ -z "$gallery_version" ] ||
-		[ -z "$xdl" ] || [ -z "$snare" ] ||
+		[ -z "$xdl" ] || [ -z "$snare" ] || managed_gallery_needs_update ||
 		{ managed_venv &&
 			[ -n "$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)" ] &&
 			! ytdlp_runtime_ready; }

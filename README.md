@@ -15,7 +15,9 @@ OpenWrt LuCI 插件，用于检测、安装和启动 xdlwui 与 Snare。
 apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.1-r1.apk
 ```
 
-进入 **服务 → gallery-dl**。插件在后台安装缺失组件。管理员打开页面后可以查看安装进度和服务状态。首次安装需要访问 OpenWrt 软件源、PyPI 和 GitHub。安装失败时，可点击「重新检测」重试。
+进入 **服务 → gallery-dl**。插件在后台安装缺失组件。管理员打开页面后可以查看安装进度和服务状态。首次安装需要访问 OpenWrt 软件源、PyPI、GitHub 和 Codeberg。安装失败时，可点击「重新检测」重试。
+
+插件从 Codeberg 安装固定提交的 gallery-dl 源码，并校验归档的 SHA-256。插件更新到新的源码提交时，会在后台升级它管理的 Python 环境。
 
 两个网页由 OpenWrt 的 procd 管理。组件装好后立即启动，系统开机时随 LAN 接口启动。网页只监听 `lan` 接口的 IPv4 地址，上游网页没有独立登录保护，因此请在可信的局域网内使用。LuCI 中保存并应用新的端口或下载目录设置后，服务会重新加载。请给两个页面配置不同的端口。
 
