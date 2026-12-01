@@ -12,16 +12,27 @@ OpenWrt LuCI 插件，用于检测、安装和启动 xdlwui 与 Snare。
 从 [Releases](https://github.com/Voya9e/gallery-dl-openwrt/releases) 下载 APK，上传至 OpenWrt 25.12 的 `/tmp`。将下例的文件名替换为实际下载的文件名。
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.0-r1.apk
+apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.1-r1.apk
 ```
 
 进入 **服务 → gallery-dl**。插件在后台安装缺失组件。管理员打开页面后可以查看安装进度和服务状态。首次安装需要访问 OpenWrt 软件源、PyPI 和 GitHub。安装失败时，可点击「重新检测」重试。
 
-两个网页由 OpenWrt 的 procd 管理。组件装好后立即启动，系统开机时随 LAN 接口启动。网页只监听 `lan` 接口的 IPv4 地址，上游网页没有独立登录保护，因此请在可信的局域网内使用。LuCI 中保存并应用新的端口设置后，服务会重新加载。请给两个页面配置不同的端口。
+两个网页由 OpenWrt 的 procd 管理。组件装好后立即启动，系统开机时随 LAN 接口启动。网页只监听 `lan` 接口的 IPv4 地址，上游网页没有独立登录保护，因此请在可信的局域网内使用。LuCI 中保存并应用新的端口或下载目录设置后，服务会重新加载。请给两个页面配置不同的端口。
 
-插件管理的组件共用 `/opt/gallery-dl-openwrt/venv`。Snare 安装时检测并补齐 yt-dlp 和 FFmpeg。Snare 的 SQLite 历史、Cookie 和默认下载目录位于 `/opt/gallery-dl-openwrt/snare-data`。可在 Snare 的 Settings 中指定外接存储上由 `gdl-snare` 用户可写的目录。手动指定已有的 xdlwui 目录时，运行用户 `gdl-xdl` 需要源码读取权限，以及 `config`、`downloads`、`logs` 的访问和写入权限。自定义 Snare 源码目录需包含本仓库的 OpenWrt 适配，运行用户为 `gdl-snare`。
+插件管理的组件共用 `/opt/gallery-dl-openwrt/venv`。Snare 安装时检测并补齐 yt-dlp 和 FFmpeg。Snare 的 SQLite 历史、Cookie 和默认下载目录位于 `/opt/gallery-dl-openwrt/snare-data`。手动指定已有的 xdlwui 目录时，运行用户 `gdl-xdl` 需要源码读取权限，以及 `config`、`downloads`、`logs` 的访问和写入权限。自定义 Snare 源码目录需包含本仓库的 OpenWrt 适配，运行用户为 `gdl-snare`。
 
 升级时会继续读取旧版 `server_port` 作为 Snare 的端口，直至在 LuCI 保存 Snare 设置。旧版 gallery-dl-server 的数据仍在原处。如果曾独立启用 gallery-dl-server 并且仍占用该端口，请停止旧服务或修改 Snare 的端口。既有 xdlwui 的配置、日志和下载继续使用原目录。
+
+## 下载目录
+
+在 **服务 → gallery-dl → 路径与端口设置** 分别填写 xdlwui 和 Snare 的下载目录，然后保存并应用。
+
+| Web 界面 | 留空时的目录 | 目录权限 |
+| --- | --- | --- |
+| xdlwui | 源码目录下的 `downloads/`，默认是 `/opt/gallery-dl-openwrt/xdlwui/downloads/` | `gdl-xdl` 可读写 |
+| Snare | Snare 自身的下载目录，默认是 `/opt/gallery-dl-openwrt/snare-data/downloads/` | `gdl-snare` 可读写 |
+
+使用外接存储时，请先挂载并创建目录。设置生效后，下载和文件浏览都使用新目录，旧文件留在原处。LuCI 设置了 Snare 的目录时，从 LuCI 修改该路径。清空 LuCI 字段后，Snare 恢复使用自己的设置。
 
 安装日志可通过 `logread -e gallery-dl-install` 查看。Web 服务日志可通过 `logread -e gallery-dl-webui` 查看。
 

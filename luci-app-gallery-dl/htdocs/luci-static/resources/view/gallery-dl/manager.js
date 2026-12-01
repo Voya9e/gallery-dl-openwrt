@@ -252,7 +252,7 @@ function renderStatusBody(container, pillsWrap, status, settings) {
 		)
 	]));
 	container.appendChild(E('p', { 'class': 'cbi-section-descr' },
-		'两个 Web 界面安装后自动启动，并随路由器开机启动。保存并应用端口设置后，服务会重新加载。'));
+		'两个 Web 界面安装后自动启动，并随路由器开机启动。保存并应用端口或下载目录设置后，服务会重新加载。'));
 }
 
 function validDirectory(section, value) {
@@ -290,6 +290,16 @@ return view.extend({
 		option = section.option(form.Value, 'python_env', 'Python 虚拟环境目录',
 			'为已有独立安装指定虚拟环境。LuCI 自动安装的 Web 端使用插件管理的环境。');
 		option.placeholder = '/opt/gallery-dl/venv';
+		option.validate = validDirectory;
+
+		option = section.option(form.Value, 'xdl_download_dir', 'xdlwui 下载目录',
+			'填写已存在、gdl-xdl 用户可读写的绝对路径。留空时使用 xdlwui 源码目录下的 downloads。');
+		option.placeholder = '/mnt/sda1/xdlwui-downloads';
+		option.validate = validDirectory;
+
+		option = section.option(form.Value, 'snare_download_dir', 'Snare 下载目录',
+			'填写已存在、gdl-snare 用户可读写的绝对路径。设置后以 LuCI 为准，留空时使用 Snare 自己的下载目录。');
+		option.placeholder = '/mnt/sda1/snare-downloads';
 		option.validate = validDirectory;
 
 		option = section.option(form.Value, 'xdl_port', 'xdlwui 网页端口');

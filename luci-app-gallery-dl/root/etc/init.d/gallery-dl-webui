@@ -39,7 +39,7 @@ prepare_xdl_data() {
 }
 
 start_service() {
-	local address python snare_data snare_downloads
+	local address python snare_data snare_downloads xdl_download_dir snare_download_dir
 
 	. /usr/libexec/gallery-dl-common
 	. /lib/functions/network.sh
@@ -52,8 +52,9 @@ start_service() {
 
 	if [ -n "$xdl" ] && python="$(web_python "$xdl")" && [ -n "$python" ] && id gdl-xdl >/dev/null 2>&1; then
 		if [ "$xdl" != "$GDL_XDL" ] || prepare_xdl_data; then
+			xdl_download_dir="$(uci -q get gallery-dl.main.xdl_download_dir || true)"
 			web_instance xdlwui gdl-xdl "$python" "$GDL_HOME/xdlwui-data" -B -I \
-				/usr/libexec/gallery-dl-xdlwui.py "$xdl" "$address" "$xdl_port"
+				/usr/libexec/gallery-dl-webui.py xdlwui "$xdl" "$address" "$xdl_port" "$xdl_download_dir"
 		fi
 	fi
 
@@ -73,8 +74,9 @@ start_service() {
 			snare_data="$snare/data"
 			snare_downloads="$snare/downloads"
 		fi
-		web_instance snare gdl-snare "$python" "$snare_data" -B -I -m uvicorn main:app \
-			--app-dir "$snare/backend" --host "$address" --port "$snare_port"
+		snare_download_dir="$(uci -q get gallery-dl.main.snare_download_dir || true)"
+		web_instance snare gdl-snare "$python" "$snare_data" -B -I \
+			/usr/libexec/gallery-dl-webui.py snare "$snare" "$address" "$snare_port" "$snare_download_dir"
 	fi
 }
 
