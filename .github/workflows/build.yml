@@ -1,0 +1,139 @@
+name: Build and release OpenWrt APK
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build OpenWrt 25.12.5 filogic package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SDK_URL: https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/openwrt-sdk-25.12.5-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+      SDK_SHA256: ff4a38a397caa2cfe1c39e18f84ddede14878221b3593c3f2c4cfe24e3ec4c25
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check package source
+        run: |
+          node --check luci-app-gallery-dl/htdocs/luci-static/resources/view/gallery-dl/manager.js
+          sh -n luci-app-gallery-dl/root/usr/libexec/rpcd/gallery-dl
+
+      - name: Install SDK prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential file gawk gcc-multilib g++-multilib gettext \
+            libncurses-dev libssl-dev python3-setuptools rsync unzip zstd
+
+      - name: Download and verify OpenWrt SDK
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/openwrt-sdk.tar.zst"
+          curl --fail --location --retry 3 --connect-timeout 20 "$SDK_URL" -o "$archive"
+          printf '%s  %s\n' "$SDK_SHA256" "$archive" | sha256sum --check
+          sdk="$RUNNER_TEMP/openwrt-sdk"
+          mkdir -p "$sdk"
+          tar --zstd -xf "$archive" --strip-components=1 -C "$sdk"
+          printf 'SDK_DIR=%s\n' "$sdk" >> "$GITHUB_ENV"
+
+      - name: Build and verify LuCI package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$SDK_DIR"
+          cp feeds.conf.default feeds.conf
+          sed -i \
+            -e 's#https://git.openwrt.org/openwrt/openwrt.git#https://github.com/openwrt/openwrt.git#' \
+            -e 's#https://git.openwrt.org/feed/packages.git#https://github.com/openwrt/packages.git#' \
+            -e 's#https://git.openwrt.org/project/luci.git#https://github.com/openwrt/luci.git#' \
+            feeds.conf
+          ./scripts/feeds update base packages luci
+          ./scripts/feeds install luci-base rpcd jshn cgi-io
+
+          package=package/luci-app-gallery-dl
+          cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"
+          release=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' "$package/Makefile")
+          test -n "$release"
+          sed -i "s/^PKG_RELEASE:=$release\$/PKG_RELEASE:=$release.$GITHUB_RUN_NUMBER/" "$package/Makefile"
+          printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\n' >> .config
+          make defconfig
+          grep -qx 'CONFIG_PACKAGE_luci-app-gallery-dl=m' .config
+          make -j"$(nproc)" package/luci-app-gallery-dl/compile V=s
+
+          shopt -s nullglob
+          packages=(bin/packages/aarch64_cortex-a53/base/luci-app-gallery-dl-*.apk)
+          test "${#packages[@]}" -eq 1
+          test -s "${packages[0]}"
+          unpacked="$RUNNER_TEMP/apk-check"
+          mkdir -p "$unpacked"
+          staging_dir/host/bin/apk --allow-untrusted extract --destination "$unpacked" "${packages[0]}"
+          diff -r "$package/htdocs" "$unpacked/www"
+          diff -r "$package/root/etc" "$unpacked/etc"
+          diff -r "$package/root/usr" "$unpacked/usr"
+          test -x "$unpacked/usr/libexec/rpcd/gallery-dl"
+
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "${packages[0]}" "$GITHUB_WORKSPACE/dist/"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum -- *.apk > SHA256SUMS
+
+      - name: Upload verified APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: openwrt-25.12.5-filogic
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: openwrt-25.12.5-filogic
+          path: dist
+
+      - name: Publish APK and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check SHA256SUMS
+          tag="build-$GITHUB_RUN_NUMBER"
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$tag" --clobber -- *.apk SHA256SUMS
+              gh release edit "$tag" --draft=false
+            fi
+            exit 0
+          fi
+
+          release_options=()
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            release_options+=(--prerelease --latest=false)
+          fi
+          notes=$(printf 'OpenWrt 25.12.5 · mediatek/filogic · aarch64_cortex-a53\n\nSource: `%s` (%s)\n\nBuild: %s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          gh release create "$tag" --target "$GITHUB_SHA" \
+            --title "OpenWrt APK $tag" --notes "$notes" "${release_options[@]}" \
+            -- *.apk SHA256SUMS
