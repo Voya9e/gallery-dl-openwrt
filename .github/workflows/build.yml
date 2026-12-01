@@ -5,6 +5,11 @@ on:
     branches:
       - '**'
   workflow_dispatch:
+    inputs:
+      upstream_revision:
+        description: Verified Codeberg revision for an upstream prerelease
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,7 +29,12 @@ jobs:
           persist-credentials: false
 
       - name: Check package source
+        env:
+          UPSTREAM_REVISION: ${{ inputs.upstream_revision }}
         run: |
+          if [ -n "$UPSTREAM_REVISION" ]; then
+            grep -Fxq "GDL_REVISION=$UPSTREAM_REVISION" luci-app-gallery-dl/root/usr/libexec/gallery-dl-common
+          fi
           node --check luci-app-gallery-dl/htdocs/luci-static/resources/view/gallery-dl/manager.js
           for script in luci-app-gallery-dl/root/etc/init.d/* \
             luci-app-gallery-dl/root/usr/libexec/gallery-dl-common \
@@ -126,6 +136,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          UPSTREAM_REVISION: ${{ inputs.upstream_revision }}
         run: |
           set -euo pipefail
           cd dist
@@ -140,11 +151,14 @@ jobs:
           fi
 
           release_options=()
-          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" || -n "$UPSTREAM_REVISION" ]]; then
             release_options+=(--prerelease --latest=false)
           fi
           notes=$(printf 'OpenWrt 25.12.5 · mediatek/filogic · aarch64_cortex-a53\n\nSource: `%s` (%s)\n\nBuild: %s/%s/actions/runs/%s\n' \
             "$GITHUB_SHA" "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          if [[ -n "$UPSTREAM_REVISION" ]]; then
+            notes+=$(printf '\n\nCodeberg gallery-dl revision: %s\n' "$UPSTREAM_REVISION")
+          fi
           gh release create "$tag" --target "$GITHUB_SHA" \
             --title "OpenWrt APK $tag" --notes "$notes" "${release_options[@]}" \
             -- *.apk SHA256SUMS

@@ -1,0 +1,110 @@
+name: Sync gallery-dl from Codeberg
+
+on:
+  schedule:
+    - cron: '17 0 * * *' # 08:17 Beijing time
+  workflow_dispatch:
+
+concurrency:
+  group: sync-gallery-dl-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_PIN: luci-app-gallery-dl/root/usr/libexec/gallery-dl-common
+
+jobs:
+  verify:
+    name: Check and verify the upstream revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      previous_revision: ${{ steps.upstream.outputs.previous_revision }}
+      revision: ${{ steps.upstream.outputs.revision }}
+      sha256: ${{ steps.upstream.outputs.sha256 }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Verify a new Codeberg master snapshot
+        id: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          current=$(sed -n 's/^GDL_REVISION=//p' "$SOURCE_PIN")
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]]
+          revision=$(curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://codeberg.org/api/v1/repos/mikf/gallery-dl/branches/master |
+            jq -er '.commit.id | select(test("^[0-9a-f]{40}$"))')
+          if [[ "$revision" == "$current" ]]; then
+            printf 'Already tracking Codeberg master at %s.\n' "$current"
+            exit 0
+          fi
+
+          archive="$RUNNER_TEMP/gallery-dl.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://codeberg.org/mikf/gallery-dl/archive/$revision.tar.gz" -o "$archive"
+          sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          python3 -I -m venv --without-pip "$RUNNER_TEMP/gallery-dl-venv"
+          python="$RUNNER_TEMP/gallery-dl-venv/bin/python"
+          python3 -I -m pip --isolated --python "$python" install \
+            --disable-pip-version-check --no-cache-dir --only-binary=:all: \
+            --index-url https://pypi.org/simple "gallery-dl @ file://$archive#sha256=$sha256"
+          python3 -I -m pip --isolated --python "$python" check
+          "$python" -I -m gallery_dl --version
+          printf 'previous_revision=%s\nrevision=%s\nsha256=%s\n' \
+            "$current" "$revision" "$sha256" >> "$GITHUB_OUTPUT"
+
+  update:
+    name: Update the source pin and start a prerelease build
+    needs: verify
+    if: needs.verify.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PREVIOUS_REVISION: ${{ needs.verify.outputs.previous_revision }}
+      REVISION: ${{ needs.verify.outputs.revision }}
+      SOURCE_SHA256: ${{ needs.verify.outputs.sha256 }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Push the verified source pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          current=$(sed -n 's/^GDL_REVISION=//p' "$SOURCE_PIN")
+          if [[ "$current" == "$REVISION" ]]; then
+            grep -Fxq "GDL_SOURCE_SHA256=$SOURCE_SHA256" "$SOURCE_PIN"
+            exit 0
+          fi
+          if [[ "$current" != "$PREVIOUS_REVISION" ]]; then
+            echo 'The source pin changed during verification. Run the upstream check again.' >&2
+            exit 1
+          fi
+
+          sed -i -e "s/^GDL_REVISION=.*/GDL_REVISION=$REVISION/" \
+            -e "s/^GDL_SOURCE_SHA256=.*/GDL_SOURCE_SHA256=$SOURCE_SHA256/" "$SOURCE_PIN"
+          grep -Fxq "GDL_SOURCE_SHA256=$SOURCE_SHA256" "$SOURCE_PIN"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$SOURCE_PIN"
+          git commit -m "Sync gallery-dl to Codeberg commit ${REVISION:0:10}"
+          git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+
+      - name: Dispatch the APK build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build.yml --ref "$DEFAULT_BRANCH" -f "upstream_revision=$REVISION"

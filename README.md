@@ -51,3 +51,5 @@ make package/luci-app-gallery-dl/compile V=s
 ```
 
 APK 在 SDK 的 `bin/packages/` 下面。
+
+GitHub Actions 每天北京时间 08:17 检查 Codeberg 的 `master`。发现新提交后，先验证源码能安装，再更新锁定的提交和 SHA-256，并构建 OpenWrt APK 预发布包。也可在 [Actions](https://github.com/Voya9e/gallery-dl-openwrt/actions/workflows/sync-upstream.yml) 手动运行 **Sync gallery-dl from Codeberg**。
