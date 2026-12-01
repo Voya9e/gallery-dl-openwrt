@@ -12,6 +12,27 @@ var callStatus = rpc.declare({
 	reject: true
 });
 
+var callInstall = rpc.declare({
+	object: 'gallery-dl',
+	method: 'install',
+	expect: { accepted: false },
+	reject: true
+});
+
+var canInstall = rpc.declare({
+	object: 'session',
+	method: 'access',
+	params: [ 'scope', 'object', 'function' ],
+	expect: { access: false }
+});
+
+var installSteps = {
+	checking: '检查组件',
+	python: '安装 Python 和系统依赖',
+	xdlwui: '获取 xdlwui',
+	packages: '安装 Python 应用及依赖'
+};
+
 var STYLES = [
 	'.gdl-wrap { margin-bottom: 1.25rem; }',
 	'.gdl-bar {',
@@ -226,7 +247,8 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			uci.load('gallery-dl'),
-			callStatus().catch(function() { return null; })
+			callStatus().catch(function() { return null; }),
+			canInstall('ubus', 'gallery-dl', 'install').catch(function() { return false; })
 		]);
 	},
 
@@ -234,7 +256,6 @@ return view.extend({
 		injectStyles();
 
 		var status = data[1];
-		var settings = uci.get('gallery-dl', 'main') || {};
 		var map = new form.Map('gallery-dl', 'gallery-dl',
 			'gallery-dl is a command-line program to download image galleries and collections from several image hosting sites.');
 		var section = map.section(form.NamedSection, 'main', 'settings', '路径与端口设置');
@@ -266,33 +287,90 @@ return view.extend({
 
 		return map.render().then(function(node) {
 			var statusBody = E('div', {});
+			var installNotice = E('p', { 'role': 'status' });
+			var pollTimer;
 			var pillsWrap = E('div', { 'style': 'display: contents;' });
 			var refreshBtn = E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-apply'
 			}, '重新检测');
 
+			function renderDetection(result) {
+				renderStatusBody(statusBody, pillsWrap, result,
+					uci.get('gallery-dl', 'main') || {});
+				var job = result ? (result.installation || {}) : {};
+				var step = installSteps[job.stage] || '检查组件';
+				if (job.state === 'running') {
+					installNotice.textContent = '正在安装：' + step;
+					pollTimer = window.setTimeout(function() {
+						if (installNotice.isConnected)
+							checkStatus(false, false);
+					}, 2000);
+				} else if (job.state === 'failed') {
+					installNotice.textContent = '安装失败：' + step +
+						'。点击“重新检测”可重试，或通过 logread -e gallery-dl-install 查看日志。';
+				} else if (job.state === 'done' && !result.needs_install) {
+					installNotice.textContent = '组件已安装。启动相应 Web 服务后即可打开网页。';
+				} else {
+					installNotice.textContent = '';
+				}
+			}
+
+			function installIfMissing(result, retry) {
+				if (!data[2] || !result || !result.needs_install)
+					return;
+				var state = (result.installation || {}).state;
+				if (state === 'running' || (state === 'failed' && !retry))
+					return;
+
+				installNotice.textContent = '正在启动安装任务…';
+				return callInstall().then(function(accepted) {
+					if (!accepted)
+						return checkStatus(false, false).then(function(current) {
+							if (current && current.needs_install)
+								installNotice.textContent = '无法启动安装任务，请点击“重新检测”重试。';
+						});
+					pollTimer = window.setTimeout(function() {
+						if (installNotice.isConnected)
+							checkStatus(false, false);
+					}, 1000);
+				}).catch(function() {
+					installNotice.textContent = '无法启动安装任务，请点击“重新检测”重试。';
+				});
+			}
+
+			function checkStatus(autoInstall, retry) {
+				return callStatus().catch(function() { return null; }).then(function(result) {
+					renderDetection(result);
+					if (autoInstall)
+						return Promise.resolve(installIfMissing(result, retry)).then(function() {
+							return result;
+						});
+					return result;
+				});
+			}
+
 			refreshBtn.addEventListener('click', function() {
 				refreshBtn.disabled = true;
 				refreshBtn.textContent = '检测中...';
 				statusBody.setAttribute('aria-busy', 'true');
-				callStatus().catch(function() { return null; }).then(function(result) {
-					var latestSettings = uci.get('gallery-dl', 'main') || {};
-					renderStatusBody(statusBody, pillsWrap, result, latestSettings);
-				}).finally(function() {
+				window.clearTimeout(pollTimer);
+				checkStatus(true, true).finally(function() {
 					statusBody.removeAttribute('aria-busy');
 					refreshBtn.disabled = false;
 					refreshBtn.textContent = '重新检测';
 				});
 			});
 
-			renderStatusBody(statusBody, pillsWrap, status, settings);
+			renderDetection(status);
+			installIfMissing(status, false);
 
 			var panel = E('section', { 'class': 'cbi-section gdl-wrap' }, [
 				E('div', { 'class': 'gdl-bar' }, [
 					E('h3', { 'class': 'gdl-bar-title' }, '安装检测'),
 					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn])
 				]),
+				installNotice,
 				statusBody
 			]);
 

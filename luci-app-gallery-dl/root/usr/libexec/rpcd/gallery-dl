@@ -1,62 +1,13 @@
 #!/bin/sh
 
 case "$1:$2" in
-	list:) printf '%s\n' '{"status":{}}'; exit 0 ;;
-	call:status) ;;
+	list:) printf '%s\n' '{"status":{},"install":{}}'; exit 0 ;;
+	call:status|call:install) ;;
 	*) exit 1 ;;
 esac
 
 . /usr/share/libubox/jshn.sh
-
-env_dir="$(uci -q get gallery-dl.main.python_env)"
-xdl_dir="$(uci -q get gallery-dl.main.xdl_dir)"
-server_path="$(uci -q get gallery-dl.main.server_path)"
-
-case "$env_dir" in /*) ;; *) env_dir= ;; esac
-case "$xdl_dir" in /*) ;; *) xdl_dir= ;; esac
-case "$server_path" in /*) ;; *) server_path= ;; esac
-
-find_xdlwui() {
-	local candidate
-	for candidate do
-		[ -n "$candidate" ] || continue
-		if [ -f "$candidate/app.py" ] && [ -f "$candidate/templates/index.html" ] &&
-		   [ -f "$candidate/static/js/app.js" ]; then
-			printf '%s\n' "$candidate"
-			return
-		fi
-	done
-}
-
-find_server() {
-	local candidate
-	for candidate do
-		[ -n "$candidate" ] || continue
-		if [ "${candidate##*/}" = gallery-dl-server ] &&
-		   [ -f "$candidate" ] && [ -x "$candidate" ]; then
-			printf '%s\n' "$candidate"
-			return
-		fi
-		if [ -f "$candidate/__main__.py" ] && [ -f "$candidate/server.py" ]; then
-			printf '%s\n' "$candidate"
-			return
-		fi
-		if [ -f "$candidate/gallery_dl_server/__main__.py" ] &&
-		   [ -f "$candidate/gallery_dl_server/server.py" ]; then
-			printf '%s\n' "$candidate/gallery_dl_server"
-			return
-		fi
-	done
-}
-
-metadata_version() {
-	local metadata
-	for metadata do
-		[ -f "$metadata" ] || continue
-		sed -n 's/^Version: //p' "$metadata" 2>/dev/null | head -n 1
-		return
-	done
-}
+. /usr/libexec/gallery-dl-common
 
 add_status() {
 	local name="$1" path="$2" version="$3" installed=0
@@ -68,37 +19,39 @@ add_status() {
 	json_close_object
 }
 
-xdl="$(find_xdlwui "$xdl_dir" /opt/xdlwui /opt/gallery-dl/xdlwui /usr/share/xdlwui /usr/lib/xdlwui /root/xdlwui)"
-server="$(find_server "$server_path" "${env_dir:+$env_dir/bin/gallery-dl-server}" \
-	/usr/bin/gallery-dl-server /usr/local/bin/gallery-dl-server /root/.local/bin/gallery-dl-server \
-	/opt/gallery-dl-server /root/gallery-dl-server \
-	"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl_server \
-	/usr/lib/python*/site-packages/gallery_dl_server /usr/local/lib/python*/site-packages/gallery_dl_server \
-	/root/.local/lib/python*/site-packages/gallery_dl_server)"
 
-python_version=
-if [ -n "$env_dir" ] && [ -f "$env_dir/pyvenv.cfg" ]; then
-	python_version="$(sed -n 's/^version = //p' "$env_dir/pyvenv.cfg" | head -n 1)"
-fi
-if [ -z "$python_version" ] && [ -x /usr/bin/python3 ]; then
-	python_version="$(/usr/bin/python3 -I -S -V 2>/dev/null)"
-	python_version="${python_version#Python }"
-fi
-
-gallery_version="$(metadata_version \
-	"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
-	/usr/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
-	/usr/local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
-	/root/.local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA)"
-server_version="$(metadata_version \
-	"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-	/usr/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-	/usr/local/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA \
-	/root/.local/lib/python*/site-packages/gallery_dl_server-*.dist-info/METADATA)"
-
+scan_components
 json_init
+
+if [ "$2" = install ]; then
+	accepted=0
+	if needs_install && /etc/init.d/gallery-dl-install start >/dev/null 2>&1; then
+		accepted=1
+	fi
+	json_add_boolean accepted "$accepted"
+	json_dump
+	exit 0
+fi
+
+state=idle
+stage=
+if [ -r "$GDL_STATE/status" ]; then
+	read -r state stage < "$GDL_STATE/status"
+fi
+if [ "$state" = running ] && flock -n "$GDL_STATE/install.lock" true; then
+	read -r state stage < "$GDL_STATE/status"
+	[ "$state" != running ] || state=failed
+fi
+needed=0
+needs_install && needed=1
+
 json_add_string python "$python_version"
 json_add_string gallery_dl "$gallery_version"
 add_status xdlwui "$xdl" ""
 add_status server "$server" "$server_version"
+json_add_boolean needs_install "$needed"
+json_add_object installation
+json_add_string state "$state"
+json_add_string stage "$stage"
+json_close_object
 json_dump

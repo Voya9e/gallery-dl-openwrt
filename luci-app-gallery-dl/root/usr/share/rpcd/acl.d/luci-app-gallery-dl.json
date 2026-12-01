@@ -1,11 +1,12 @@
 {
   "luci-app-gallery-dl": {
-    "description": "Check existing gallery-dl Web interfaces",
+    "description": "Check and install gallery-dl Web interfaces",
     "read": {
       "ubus": { "gallery-dl": [ "status" ] },
       "uci": [ "gallery-dl" ]
     },
     "write": {
+      "ubus": { "gallery-dl": [ "install" ] },
       "uci": [ "gallery-dl" ]
     }
   }

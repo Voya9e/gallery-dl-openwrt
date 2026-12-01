@@ -1,0 +1,117 @@
+#!/bin/sh
+
+set -e
+umask 077
+. /usr/libexec/gallery-dl-common
+
+mkdir -p "$GDL_STATE"
+exec 9>"$GDL_STATE/install.lock"
+flock -n 9 || exit 0
+
+stage=checking
+new_env=
+xdl_stage=
+
+set_status() {
+	printf '%s %s\n' "$1" "$stage" > "$GDL_STATE/status.new"
+	mv -f "$GDL_STATE/status.new" "$GDL_STATE/status"
+}
+
+cleanup() {
+	code=$?
+	[ -z "$xdl_stage" ] || rm -rf "$xdl_stage"
+	[ -z "$new_env" ] || rm -rf "$new_env"
+	if [ "$code" -eq 0 ]; then
+		set_status done
+	else
+		echo "gallery-dl installation failed at stage: $stage" >&2
+		set_status failed
+	fi
+}
+
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+set_status running
+scan_components
+needs_install || exit 0
+
+stage=python
+set_status running
+if [ ! -x /usr/bin/python3 ] || ! /usr/bin/python3 -I -m pip --version >/dev/null 2>&1 ||
+   ! /usr/bin/python3 -I -c 'import venv' >/dev/null 2>&1 ||
+   [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+	apk update
+	apk add python3 python3-pip python3-venv ca-bundle
+fi
+
+mkdir -p "$GDL_HOME"
+install_xdl=0
+install_server=0
+[ -n "$xdl" ] || install_xdl=1
+[ -n "$server" ] || install_server=1
+
+if [ "$install_xdl" -eq 1 ]; then
+	stage=xdlwui
+	set_status running
+	if [ -e "$GDL_XDL" ] || [ -L "$GDL_XDL" ]; then
+		echo "Existing xdlwui directory is incomplete: $GDL_XDL" >&2
+		exit 1
+	fi
+	xdl_stage="$(mktemp -d "$GDL_HOME/.xdlwui.XXXXXX")"
+	archive="$xdl_stage/xdlwui.tar.gz"
+	revision=d9bcc4ce6d3b39cb9fe1aaa31246f90b615de591
+	uclient-fetch -O "$archive" "https://codeload.github.com/Zylanera/xdlwui/tar.gz/$revision"
+	printf '%s  %s\n' ae43d07eb1033537d2445ee4544b1d609df4d47dfed99bdb1d3873dfccbd589e "$archive" | sha256sum -c -
+	tar -xzf "$archive" -C "$xdl_stage"
+	test -n "$(find_xdlwui "$xdl_stage/xdlwui-$revision")"
+fi
+
+if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_server" -eq 1 ]; then
+	stage=packages
+	set_status running
+	if [ -e "$GDL_ENV" ] && [ ! -L "$GDL_ENV" ]; then
+		echo "Existing directory prevents managing the shared environment: $GDL_ENV" >&2
+		exit 1
+	fi
+	if [ -L "$GDL_ENV" ]; then
+		case "$(readlink "$GDL_ENV")" in
+			*/*) echo "Unexpected environment link: $GDL_ENV" >&2; exit 1 ;;
+			.venv.??????) ;;
+			*) echo "Unexpected environment link: $GDL_ENV" >&2; exit 1 ;;
+		esac
+	fi
+	new_env="$(mktemp -d "$GDL_HOME/.venv.XXXXXX")"
+	/usr/bin/python3 -I -m venv --without-pip "$new_env"
+	set -- 'gallery-dl==1.32.21'
+	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
+		set -- "$@" 'Flask>=3,<4' 'Flask-SocketIO>=5.3,<6' 'simple-websocket>=1,<2'
+	fi
+	case "$install_server:$server" in
+		1:*|0:"$GDL_ENV"/*) set -- "$@" 'gallery-dl-server==0.8.1' ;;
+	esac
+	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" install \
+		--disable-pip-version-check --no-cache-dir --only-binary=:all: \
+		--index-url https://pypi.org/simple "$@"
+	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" check
+	"$new_env/bin/python" -I -m gallery_dl --version
+	case "$install_server:$server" in
+		1:*|0:"$GDL_ENV"/*) "$new_env/bin/python" -I -m gallery_dl_server --help >/dev/null ;;
+	esac
+	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
+		"$new_env/bin/python" -I -c 'import flask, flask_socketio, simple_websocket'
+	fi
+	ln -s "${new_env##*/}" "$new_env/current"
+	/usr/bin/python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
+		"$new_env/current" "$GDL_ENV"
+	new_env=
+fi
+
+if [ "$install_xdl" -eq 1 ]; then
+	stage=xdlwui
+	set_status running
+	/usr/bin/python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
+		"$xdl_stage/xdlwui-$revision" "$GDL_XDL"
+fi
+stage=checking
+scan_components
+! needs_install

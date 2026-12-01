@@ -12,8 +12,8 @@ define Package/luci-app-gallery-dl
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
-  TITLE:=Gallery download Web UI detection
-  DEPENDS:=+luci-base +rpcd +jshn
+  TITLE:=Gallery download Web UI setup
+  DEPENDS:=+luci-base +rpcd +jshn +flock +uclient-fetch
 endef
 
 define Package/luci-app-gallery-dl/conffiles
@@ -25,7 +25,8 @@ endef
 
 define Package/luci-app-gallery-dl/install
 	$(CP) ./root/* $(1)/
-	chmod 0755 $(1)/usr/libexec/rpcd/gallery-dl
+	chmod 0755 $(1)/usr/libexec/rpcd/gallery-dl \
+		$(1)/usr/libexec/gallery-dl-install $(1)/etc/init.d/gallery-dl-install
 	$(INSTALL_DIR) $(1)/www
 	$(CP) ./htdocs/* $(1)/www/
 endef
