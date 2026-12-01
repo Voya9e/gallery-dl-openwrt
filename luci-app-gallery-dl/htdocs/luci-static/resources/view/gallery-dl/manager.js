@@ -19,6 +19,14 @@ var callInstall = rpc.declare({
 	reject: true
 });
 
+var callInstallYtDlp = rpc.declare({
+	object: 'gallery-dl',
+	method: 'install_yt_dlp',
+	params: [ 'environment' ],
+	expect: { accepted: false },
+	reject: true
+});
+
 var canInstall = rpc.declare({
 	object: 'session',
 	method: 'access',
@@ -96,6 +104,9 @@ var STYLES = [
 	'  padding-top: 0.75rem; border-top: 1px solid var(--border-color-low, rgba(128,128,128,0.16));',
 	'}',
 	'.gdl-version { font-size: 0.82rem; opacity: 0.75; }',
+	'.gdl-yt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }',
+	'.gdl-yt code { overflow-wrap: anywhere; }',
+	'.gdl-yt[hidden], .gdl-yt [hidden] { display: none; }',
 	'.gdl-btn-open {',
 	'  display: inline-flex; align-items: center; gap: 0.35rem;',
 	'  text-decoration: none !important; font-weight: 500; margin-left: auto;',
@@ -248,7 +259,8 @@ return view.extend({
 		return Promise.all([
 			uci.load('gallery-dl'),
 			callStatus().catch(function() { return null; }),
-			canInstall('ubus', 'gallery-dl', 'install').catch(function() { return false; })
+			canInstall('ubus', 'gallery-dl', 'install').catch(function() { return false; }),
+			canInstall('ubus', 'gallery-dl', 'install_yt_dlp').catch(function() { return false; })
 		]);
 	},
 
@@ -289,23 +301,58 @@ return view.extend({
 			var statusBody = E('div', {});
 			var installNotice = E('p', { 'role': 'status' });
 			var pollTimer;
+			var ytJob;
+			var ytPending = false;
+			var ytState = E('span', { 'role': 'status' });
+			var ytEnv = E('code', {});
+			var ytButton = E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-action' }, '安装 yt-dlp');
+			var ytRow = E('div', { 'class': 'gdl-yt' }, [E('strong', {}, 'yt-dlp'), ytState, ytEnv, ytButton]);
 			var pillsWrap = E('div', { 'style': 'display: contents;' });
 			var refreshBtn = E('button', {
 				'type': 'button',
 				'class': 'btn cbi-button cbi-button-apply'
 			}, '重新检测');
 
+			function pollStatus(delay) {
+				window.clearTimeout(pollTimer);
+				pollTimer = window.setTimeout(function() {
+					if (installNotice.isConnected)
+						checkStatus(false, false);
+				}, delay);
+			}
+
+			function renderYtDlp(result, mainJob) {
+				ytJob = result && result.yt_dlp;
+				ytRow.hidden = !ytJob;
+				if (!ytJob)
+					return;
+				ytEnv.textContent = ytJob.environment || '';
+				ytEnv.hidden = !ytJob.environment;
+				ytButton.hidden = !data[3] || !ytJob.installable || ytJob.installed;
+				ytButton.disabled = ytPending || ytJob.state === 'running' || mainJob.state === 'running';
+				if (!ytJob.environment)
+					ytState.textContent = '当前 Python 环境不可用';
+				else if (ytJob.installed)
+					ytState.textContent = ytJob.version ? '已安装 ' + ytJob.version : '已安装';
+				else if (ytJob.state === 'running')
+					ytState.textContent = '正在安装…';
+				else if (ytJob.state === 'failed')
+					ytState.textContent = '安装失败，可重试';
+				else
+					ytState.textContent = ytJob.installable ? '未安装' : '未安装，请在此虚拟环境中手动安装';
+			}
+
 			function renderDetection(result) {
+				window.clearTimeout(pollTimer);
 				renderStatusBody(statusBody, pillsWrap, result,
 					uci.get('gallery-dl', 'main') || {});
 				var job = result ? (result.installation || {}) : {};
 				var step = installSteps[job.stage] || '检查组件';
+				renderYtDlp(result, job);
+				if (job.state === 'running' || (ytJob && ytJob.state === 'running'))
+					pollStatus(2000);
 				if (job.state === 'running') {
 					installNotice.textContent = '正在安装：' + step;
-					pollTimer = window.setTimeout(function() {
-						if (installNotice.isConnected)
-							checkStatus(false, false);
-					}, 2000);
 				} else if (job.state === 'failed') {
 					installNotice.textContent = '安装失败：' + step +
 						'。点击“重新检测”可重试，或通过 logread -e gallery-dl-install 查看日志。';
@@ -330,14 +377,27 @@ return view.extend({
 							if (current && current.needs_install)
 								installNotice.textContent = '无法启动安装任务，请点击“重新检测”重试。';
 						});
-					pollTimer = window.setTimeout(function() {
-						if (installNotice.isConnected)
-							checkStatus(false, false);
-					}, 1000);
+					pollStatus(1000);
 				}).catch(function() {
 					installNotice.textContent = '无法启动安装任务，请点击“重新检测”重试。';
 				});
 			}
+
+			ytButton.addEventListener('click', function() {
+				ytPending = true;
+				ytButton.disabled = true;
+				ytState.textContent = '正在启动安装…';
+				callInstallYtDlp(ytJob.environment).then(function(accepted) {
+					if (!accepted)
+						throw new Error('Install request rejected');
+					pollStatus(1000);
+				}).catch(function() {
+					ytState.textContent = '无法启动安装，请重新检测后重试';
+					ytButton.disabled = false;
+				}).finally(function() {
+					ytPending = false;
+				});
+			});
 
 			function checkStatus(autoInstall, retry) {
 				return callStatus().catch(function() { return null; }).then(function(result) {
@@ -371,6 +431,7 @@ return view.extend({
 					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn])
 				]),
 				installNotice,
+				ytRow,
 				statusBody
 			]);
 

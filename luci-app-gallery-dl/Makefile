@@ -26,7 +26,8 @@ endef
 define Package/luci-app-gallery-dl/install
 	$(CP) ./root/* $(1)/
 	chmod 0755 $(1)/usr/libexec/rpcd/gallery-dl \
-		$(1)/usr/libexec/gallery-dl-install $(1)/etc/init.d/gallery-dl-install
+		$(1)/usr/libexec/gallery-dl-install $(1)/etc/init.d/gallery-dl-install \
+		$(1)/etc/init.d/gallery-dl-install-yt-dlp
 	$(INSTALL_DIR) $(1)/www
 	$(CP) ./htdocs/* $(1)/www/
 endef

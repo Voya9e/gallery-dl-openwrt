@@ -45,6 +45,67 @@ metadata_version() {
 	done
 }
 
+valid_venv() {
+	[ -x "$1/bin/python" ] && [ -f "$1/pyvenv.cfg" ]
+}
+
+managed_venv() {
+	case "$(readlink "$GDL_ENV")" in
+		*/*) return 1 ;;
+		.venv.??????) valid_venv "$GDL_ENV" ;;
+		*) return 1 ;;
+	esac
+}
+
+scan_yt_dlp() {
+	local site version
+	yt_env=
+	yt_target=
+	yt_path=
+	yt_version=
+	if [ -n "$env_dir" ]; then
+		valid_venv "$env_dir" || return 0
+		yt_env="$env_dir"
+	elif valid_venv "$GDL_ENV"; then
+		yt_env="$GDL_ENV"
+	elif [ -x /usr/bin/python3 ]; then
+		yt_env=/usr/bin/python3
+		yt_target=system
+	else
+		return 0
+	fi
+
+	if [ "$yt_target" = system ]; then
+		set -- "/usr/lib/python${python_version%.*}/site-packages" \
+			"/usr/local/lib/python${python_version%.*}/site-packages"
+	else
+		if managed_venv && [ "$(readlink -f "$yt_env")" = "$(readlink -f "$GDL_ENV")" ]; then
+			yt_target=managed
+		fi
+		version="$(sed -n 's/^version = //p' "$yt_env/pyvenv.cfg" | head -n 1)"
+		if [ -n "$version" ]; then
+			set -- "$yt_env/lib/python${version%.*}/site-packages"
+		else
+			set -- "$yt_env"/lib/python*/site-packages
+		fi
+		if grep -Eiq '^[[:space:]]*include-system-site-packages[[:space:]]*=[[:space:]]*true[[:space:]]*$' "$yt_env/pyvenv.cfg"; then
+			for site in "$@"; do
+				[ -d "$site" ] || continue
+				site="${site%/site-packages}"
+				set -- "$@" "/usr/lib/${site##*/}/site-packages" "/usr/local/lib/${site##*/}/site-packages"
+			done
+		fi
+	fi
+
+	for site do
+		if [ -f "$site/yt_dlp/__init__.py" ]; then
+			yt_path="$site/yt_dlp"
+			yt_version="$(metadata_version "$site"/yt_dlp-*.dist-info/METADATA)"
+			break
+		fi
+	done
+}
+
 
 scan_components() {
 	env_dir="$(uci -q get gallery-dl.main.python_env || true)"

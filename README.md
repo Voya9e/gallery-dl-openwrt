@@ -19,6 +19,8 @@ apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.1.0-r1.apk
 
 Python 和系统依赖来自 OpenWrt 软件源。自动安装的应用位于 `/opt/gallery-dl-openwrt`，共用该目录下的 `venv`。检测到既有安装时会保留，并可在 LuCI 填写自定义路径供检测使用。
 
+LuCI 同时显示当前 Python 环境的 yt-dlp 状态。配置了虚拟环境时会检查该环境，否则优先检查插件管理的环境，其次检查系统 Python。缺少 yt-dlp 时，可为插件管理的环境或系统 Python 点击「安装 yt-dlp」。自定义环境可通过该环境的 Python 执行 `-m pip install yt-dlp`。gallery-dl-server 声明的依赖仍由 pip 安装。
+
 安装完成后，按两个 Web 端的上游说明启动服务。通过插件安装时，xdlwui 的源码目录为 `/opt/gallery-dl-openwrt/xdlwui`，解释器为 `/opt/gallery-dl-openwrt/venv/bin/python`。运行 gallery-dl-server 时可用同一个解释器执行 `-m gallery_dl_server`。LuCI 中的端口用于生成网页访问链接。安装日志可通过 `logread -e gallery-dl-install` 查看。
 
 ## 构建

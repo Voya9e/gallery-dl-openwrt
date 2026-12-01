@@ -11,10 +11,15 @@ flock -n 9 || exit 0
 stage=checking
 new_env=
 xdl_stage=
+status_file="$GDL_STATE/status"
+if [ "$1" = yt-dlp ]; then
+	stage=yt_dlp
+	status_file="$GDL_STATE/yt-dlp-status"
+fi
 
 set_status() {
-	printf '%s %s\n' "$1" "$stage" > "$GDL_STATE/status.new"
-	mv -f "$GDL_STATE/status.new" "$GDL_STATE/status"
+	printf '%s %s\n' "$1" "$stage" > "$status_file.new"
+	mv -f "$status_file.new" "$status_file"
 }
 
 cleanup() {
@@ -33,6 +38,27 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 set_status running
 scan_components
+
+if [ "$1" = yt-dlp ]; then
+	scan_yt_dlp
+	[ -n "$yt_target" ] && [ "$yt_target" = "$2" ] || exit 1
+	[ -z "$yt_path" ] || exit 0
+	case "$yt_target" in
+		system)
+			apk update
+			apk add yt-dlp
+			/usr/bin/python3 -I -m yt_dlp --version
+			;;
+		managed)
+			/usr/bin/python3 -I -m pip --isolated --python "$GDL_ENV/bin/python" install \
+				--disable-pip-version-check --no-cache-dir --only-binary=:all: \
+				--index-url https://pypi.org/simple yt-dlp
+			"$GDL_ENV/bin/python" -I -m yt_dlp --version
+			;;
+	esac
+	exit 0
+fi
+
 needs_install || exit 0
 
 stage=python
@@ -89,6 +115,8 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_server" 
 	case "$install_server:$server" in
 		1:*|0:"$GDL_ENV"/*) set -- "$@" 'gallery-dl-server==0.8.1' ;;
 	esac
+	yt_saved_version="$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)"
+	[ -z "$yt_saved_version" ] || set -- "$@" "yt-dlp==$yt_saved_version"
 	/usr/bin/python3 -I -m pip --isolated --python "$new_env/bin/python" install \
 		--disable-pip-version-check --no-cache-dir --only-binary=:all: \
 		--index-url https://pypi.org/simple "$@"

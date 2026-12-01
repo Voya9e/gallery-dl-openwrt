@@ -1,8 +1,8 @@
 #!/bin/sh
 
 case "$1:$2" in
-	list:) printf '%s\n' '{"status":{},"install":{}}'; exit 0 ;;
-	call:status|call:install) ;;
+	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""}}'; exit 0 ;;
+	call:status|call:install|call:install_yt_dlp) ;;
 	*) exit 1 ;;
 esac
 
@@ -21,6 +21,7 @@ add_status() {
 
 
 scan_components
+scan_yt_dlp
 json_init
 
 if [ "$2" = install ]; then
@@ -33,15 +34,30 @@ if [ "$2" = install ]; then
 	exit 0
 fi
 
-state=idle
-stage=
-if [ -r "$GDL_STATE/status" ]; then
-	read -r state stage < "$GDL_STATE/status"
+if [ "$2" = install_yt_dlp ]; then
+	accepted=0
+	json_load "$(cat)" && json_get_var requested environment
+	if [ -n "$yt_target" ] && [ -z "$yt_path" ] && [ "$requested" = "$yt_env" ] &&
+	   /etc/init.d/gallery-dl-install-yt-dlp start "$yt_target" >/dev/null 2>&1; then
+		accepted=1
+	fi
+	json_init
+	json_add_boolean accepted "$accepted"
+	json_dump
+	exit 0
 fi
-if [ "$state" = running ] && flock -n "$GDL_STATE/install.lock" true; then
-	read -r state stage < "$GDL_STATE/status"
-	[ "$state" != running ] || state=failed
-fi
+
+read_status() {
+	state=idle
+	stage=
+	[ -r "$1" ] || return 0
+	read -r state stage < "$1"
+	if [ "$state" = running ] && flock -n "$GDL_STATE/install.lock" true; then
+		read -r state stage < "$1"
+		[ "$state" != running ] || state=failed
+	fi
+}
+
 needed=0
 needs_install && needed=1
 
@@ -50,8 +66,21 @@ json_add_string gallery_dl "$gallery_version"
 add_status xdlwui "$xdl" ""
 add_status server "$server" "$server_version"
 json_add_boolean needs_install "$needed"
+read_status "$GDL_STATE/status"
 json_add_object installation
 json_add_string state "$state"
 json_add_string stage "$stage"
+json_close_object
+read_status "$GDL_STATE/yt-dlp-status"
+found=0
+installable=0
+[ -z "$yt_path" ] || found=1
+[ -z "$yt_target" ] || installable=1
+json_add_object yt_dlp
+json_add_boolean installed "$found"
+json_add_boolean installable "$installable"
+json_add_string environment "$yt_env"
+json_add_string version "$yt_version"
+json_add_string state "$state"
 json_close_object
 json_dump
