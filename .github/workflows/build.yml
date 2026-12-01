@@ -45,7 +45,7 @@ jobs:
             luci-app-gallery-dl/root/usr/libexec/rpcd/gallery-dl; do
             sh -n "$script"
           done
-          python3 -m py_compile luci-app-gallery-dl/root/usr/libexec/gallery-dl-webui.py
+          python3 -m py_compile luci-app-gallery-dl/root/usr/libexec/gallery-dl-{webui,cleanup}.py
           rm -rf luci-app-gallery-dl/root/usr/libexec/__pycache__
 
       - name: Install SDK prerequisites

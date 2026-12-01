@@ -100,8 +100,23 @@ if managed_venv &&
 	prepare_ytdlp_runtime "$GDL_ENV"
 fi
 
+start_webuis() {
+	local xdl_python= snare_python=
+	/etc/init.d/gallery-dl-webui start || return 1
+	managed_venv && [ -f "$GDL_ENV/.gallery-dl-previous-venv" ] || return 0
+	[ -z "$xdl" ] || xdl_python="$(web_python "$xdl")"
+	[ -z "$snare" ] || snare_python="$(web_python "$snare")"
+	[ -z "$xdl" ] || [ -n "$xdl_python" ] || return 0
+	[ -z "$snare" ] || [ -n "$snare_python" ] || return 0
+	/usr/bin/python3 -BI /usr/libexec/gallery-dl-cleanup.py \
+		"$GDL_HOME" "$xdl_python" "$snare_python" "$env_dir" "$xdl_dir" "$snare_dir" \
+		"$(uci -q get gallery-dl.main.xdl_download_dir || true)" \
+		"$(uci -q get gallery-dl.main.snare_download_dir || true)" ||
+		echo "Could not finish cleaning up old Python environments" >&2
+}
+
 if ! needs_install; then
-	/etc/init.d/gallery-dl-webui start
+	start_webuis
 	exit 0
 fi
 
@@ -211,6 +226,11 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 		"$new_env/bin/python" -I -c 'import flask, flask_socketio, simple_websocket'
 	fi
 	printf '%s\n' "$GDL_REVISION" > "$new_env/.gallery-dl-revision"
+	previous_env=
+	if managed_venv; then
+		previous_env="$(readlink "$GDL_ENV")"
+	fi
+	printf '%s\n' "$previous_env" > "$new_env/.gallery-dl-previous-venv"
 	chmod 0755 "$new_env"
 	ln -s "${new_env##*/}" "$new_env/current"
 	/usr/bin/python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
@@ -235,4 +255,4 @@ scan_components
 ! needs_install || exit 1
 stage=webui
 set_status running
-/etc/init.d/gallery-dl-webui start
+start_webuis
