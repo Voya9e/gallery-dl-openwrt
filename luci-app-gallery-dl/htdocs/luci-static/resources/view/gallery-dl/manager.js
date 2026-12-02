@@ -12,6 +12,29 @@ var callStatus = rpc.declare({
 	reject: true
 });
 
+var callValidateDirectory = rpc.declare({
+	object: 'gallery-dl',
+	method: 'validate_directory',
+	params: [ 'service', 'path' ],
+	expect: { '': {} },
+	reject: true
+});
+
+function validateDownloadOption(option, service, prefix) {
+	option.write = function(sectionId, value) {
+		return callValidateDirectory(service, value).then(function(result) {
+			if (!result.valid)
+				throw new Error('下载目录检查失败：' + (result.error || '无法检查目录'));
+			uci.set('gallery-dl', sectionId, option.option, value);
+			uci.set('gallery-dl', sectionId, prefix + '_download_mount', result.mount);
+		});
+	};
+	option.remove = function(sectionId) {
+		uci.unset('gallery-dl', sectionId, option.option);
+		uci.unset('gallery-dl', sectionId, prefix + '_download_mount');
+	};
+}
+
 var callInstall = rpc.declare({
 	object: 'gallery-dl',
 	method: 'install',
@@ -296,11 +319,13 @@ return view.extend({
 			'填写已存在、gdl-xdl 用户可读写的绝对路径。留空时使用 xdlwui 源码目录下的 downloads。');
 		option.placeholder = '/mnt/sda1/xdlwui-downloads';
 		option.validate = validDirectory;
+		validateDownloadOption(option, 'xdlwui', 'xdl');
 
 		option = section.option(form.Value, 'snare_download_dir', 'Snare 下载目录',
 			'填写已存在、gdl-snare 用户可读写的绝对路径。设置后以 LuCI 为准，留空时使用 Snare 自己的下载目录。');
 		option.placeholder = '/mnt/sda1/snare-downloads';
 		option.validate = validDirectory;
+		validateDownloadOption(option, 'snare', 'snare');
 
 		option = section.option(form.Value, 'xdl_port', 'xdlwui 网页端口');
 		option.datatype = 'range(1024,65535)';

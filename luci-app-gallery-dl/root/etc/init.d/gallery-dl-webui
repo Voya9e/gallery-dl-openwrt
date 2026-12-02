@@ -12,6 +12,12 @@ web_instance() {
 	procd_set_param env "HOME=$home" \
 		"PATH=/usr/libexec/gallery-dl-bin:${python%/*}:/usr/sbin:/usr/bin:/sbin:/bin" \
 		"GDL_YTDLP_PYTHON=$python"
+	local directory_option
+	case "$name" in
+		xdlwui) directory_option=xdl ;;
+		snare) directory_option=snare ;;
+	esac
+	procd_append_param env "GDL_DOWNLOAD_MOUNT=$(uci -q get "gallery-dl.main.${directory_option}_download_mount" || true)"
 	if [ "$name" = snare ]; then
 		procd_append_param env "SNARE_DB=$home/snare.db" "SNARE_DOWNLOAD_DIR=$snare_downloads"
 	fi

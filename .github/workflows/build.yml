@@ -40,6 +40,7 @@ jobs:
             grep -Fxq "GDL_REVISION=$UPSTREAM_REVISION" luci-app-gallery-dl/root/usr/libexec/gallery-dl-common
           fi
           node --check luci-app-gallery-dl/htdocs/luci-static/resources/view/gallery-dl/manager.js
+          python3 -m unittest discover -s tests -v
           for script in luci-app-gallery-dl/root/etc/init.d/* \
             luci-app-gallery-dl/root/usr/libexec/gallery-dl-common \
             luci-app-gallery-dl/root/usr/libexec/gallery-dl-install \

@@ -1,13 +1,29 @@
 #!/bin/sh
 
 case "$1:$2" in
-	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""}}'; exit 0 ;;
-	call:status|call:install|call:install_yt_dlp) ;;
+	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""},"validate_directory":{"service":"","path":""}}'; exit 0 ;;
+	call:status|call:install|call:install_yt_dlp|call:validate_directory) ;;
 	*) exit 1 ;;
 esac
 
 . /usr/share/libubox/jshn.sh
 . /usr/libexec/gallery-dl-common
+
+if [ "$2" = validate_directory ]; then
+	json_load "$(cat)" && json_get_var requested service && json_get_var directory path
+	scan_webuis
+	case "$requested" in
+		xdlwui) source="$xdl" ;;
+		snare) source="$snare" ;;
+		*) printf '%s\n' '{"valid":false,"error":"Unknown Web UI"}'; exit 0 ;;
+	esac
+	if [ ! -x /usr/bin/python3 ]; then
+		printf '%s\n' '{"valid":false,"error":"Install Python before selecting a download directory"}'
+		exit 0
+	fi
+	exec /usr/bin/python3 -BI /usr/libexec/gallery-dl-webui.py \
+		--validate-directory "$requested" "${source:-/opt/gallery-dl-openwrt/$requested}" "$directory"
+fi
 
 add_status() {
 	local name="$1" path="$2" version="$3" port="$4" installed=0 running=0

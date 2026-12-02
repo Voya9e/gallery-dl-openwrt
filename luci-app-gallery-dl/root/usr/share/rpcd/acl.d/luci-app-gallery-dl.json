@@ -2,7 +2,7 @@
   "luci-app-gallery-dl": {
     "description": "Check and install gallery-dl Web interfaces",
     "read": {
-      "ubus": { "gallery-dl": [ "status" ] },
+      "ubus": { "gallery-dl": [ "status", "validate_directory" ] },
       "uci": [ "gallery-dl" ]
     },
     "write": {
