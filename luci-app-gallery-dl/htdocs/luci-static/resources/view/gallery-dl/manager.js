@@ -12,6 +12,21 @@ var callStatus = rpc.declare({
 	reject: true
 });
 
+var callWebUIAction = rpc.declare({
+	object: 'gallery-dl',
+	method: 'webui_action',
+	params: [ 'service', 'action' ],
+	expect: { '': {} },
+	reject: true
+});
+
+var serviceActions = {
+	start: '启动',
+	stop: '停止',
+	reinstall: '重装',
+	upgrade: '升级'
+};
+
 var callValidateDirectory = rpc.declare({
 	object: 'gallery-dl',
 	method: 'validate_directory',
@@ -182,12 +197,33 @@ function makeIcon(svgPath) {
 	return svg;
 }
 
-function serviceCard(name, description, iconPath, state, port, address) {
+function serviceCard(name, description, iconPath, state, port, address, onAction, busy) {
 	state = state || {};
 	var installed = state.installed === true;
 	var detectionFailed = state.installed == null;
 	var running = state.running === true;
 	var targetUrl = webUrl(state.port || port, address);
+
+	var available = {
+		start: installed && !running,
+		stop: running,
+		reinstall: state.manageable,
+		upgrade: state.upgrade
+	};
+
+	var controls = onAction ? E('div', {
+		'style': 'display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:.5rem'
+	}, Object.keys(serviceActions).map(function(action) {
+		var button = E('button', { 'type': 'button', 'class': 'btn cbi-button' },
+			serviceActions[action]);
+		button.disabled = busy || !available[action];
+		if (action === 'upgrade' && !available[action])
+			button.title = '没有可用的兼容升级';
+		button.addEventListener('click', function() {
+			onAction(name.toLowerCase(), action);
+		});
+		return button;
+	})) : '';
 
 	return E('div', { 'class': 'gdl-card' }, [
 		E('div', {}, [
@@ -217,6 +253,7 @@ function serviceCard(name, description, iconPath, state, port, address) {
 				])
 			])
 		]),
+		controls,
 		E('div', { 'class': 'gdl-card-foot' }, [
 			state.version ? E('span', { 'class': 'gdl-version' }, '版本 ' + state.version) : '',
 			E('a', {
@@ -244,7 +281,7 @@ function renderEnvPills(pillsWrap, status) {
 	]));
 }
 
-function renderStatusBody(container, pillsWrap, status, settings) {
+function renderStatusBody(container, pillsWrap, status, settings, onAction, busy) {
 	renderEnvPills(pillsWrap, status);
 
 	while (container.firstChild)
@@ -263,7 +300,7 @@ function renderStatusBody(container, pillsWrap, status, settings) {
 			'M4 4l11.733 16h4.267l-11.733 -16z M4 20l6.768 -6.768m2.46 -2.46l6.772 -6.772',
 			status.xdlwui,
 			settings.xdl_port || '5000',
-			status.address
+			status.address, onAction, busy
 		),
 		serviceCard(
 			'Snare',
@@ -271,11 +308,11 @@ function renderStatusBody(container, pillsWrap, status, settings) {
 			'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3',
 			status.snare,
 			settings.snare_port || settings.server_port || '9080',
-			status.address
+			status.address, onAction, busy
 		)
 	]));
 	container.appendChild(E('p', { 'class': 'cbi-section-descr' },
-		'两个 Web 界面安装后自动启动，并随路由器开机启动。保存并应用端口或下载目录设置后，服务会重新加载。'));
+		'停止仅在本次开机期间生效。重装可修复安装失败，升级使用插件已验证的版本。'));
 }
 
 function validDirectory(section, value) {
@@ -288,7 +325,8 @@ return view.extend({
 			uci.load('gallery-dl'),
 			callStatus().catch(function() { return null; }),
 			canInstall('ubus', 'gallery-dl', 'install').catch(function() { return false; }),
-			canInstall('ubus', 'gallery-dl', 'install_yt_dlp').catch(function() { return false; })
+			canInstall('ubus', 'gallery-dl', 'install_yt_dlp').catch(function() { return false; }),
+			canInstall('ubus', 'gallery-dl', 'webui_action').catch(function() { return false; })
 		]);
 	},
 
@@ -345,6 +383,9 @@ return view.extend({
 		return map.render().then(function(node) {
 			var statusBody = E('div', {});
 			var installNotice = E('p', { 'role': 'status' });
+			var actionNotice = E('div', { 'role': 'status' });
+			var actionPending = false;
+			var currentStatus = status;
 			var pollTimer;
 			var lastYtRequest;
 			var ytRequestPending = false;
@@ -387,12 +428,31 @@ return view.extend({
 					ytState.textContent = ytJob.installable ? '未安装' : '未安装，请在此虚拟环境中手动安装';
 			}
 
+			function manageWebUI(service, action) {
+				if (actionPending)
+					return;
+				actionPending = true;
+				renderDetection(currentStatus);
+				actionNotice.textContent = '正在请求' + serviceActions[action] + '…';
+				callWebUIAction(service, action).then(function(result) {
+					actionNotice.textContent = result.accepted ? '已提交' + serviceActions[action] + '请求。' :
+						(result.error || '操作失败，请查看运行日志。');
+				}, function() {
+					actionNotice.textContent = '操作失败，请查看运行日志。';
+				}).finally(function() {
+					actionPending = false;
+					checkStatus(false, false).then(function() { pollStatus(1000); });
+				});
+			}
+
 			function renderDetection(result) {
+				currentStatus = result;
 				window.clearTimeout(pollTimer);
-				renderStatusBody(statusBody, pillsWrap, result,
-					uci.get('gallery-dl', 'main') || {});
 				var job = result ? (result.installation || {}) : {};
 				var ytJob = result && result.yt_dlp;
+				renderStatusBody(statusBody, pillsWrap, result,
+					uci.get('gallery-dl', 'main') || {}, data[4] && manageWebUI,
+					actionPending || job.state === 'running' || (ytJob && ytJob.state === 'running'));
 				var step = installSteps[job.stage] || '检查组件';
 				renderYtDlp(ytJob, result && result.needs_install);
 				if (job.state === 'running' || (ytJob && ytJob.state === 'running'))
@@ -401,7 +461,7 @@ return view.extend({
 					installNotice.textContent = '正在安装：' + step;
 				} else if (job.state === 'failed') {
 					installNotice.textContent = '安装失败：' + step +
-						'。点击“重新检测”可重试，或通过 logread -e gallery-dl-install 查看日志。';
+						'。可用对应 Web UI 的“重装”重试，详情见运行日志。';
 				} else if (job.state === 'done' && !result.needs_install) {
 					installNotice.textContent = '组件已安装。网页入口及当前服务状态如下。';
 				} else {
@@ -489,9 +549,10 @@ return view.extend({
 			var panel = E('section', { 'class': 'cbi-section gdl-wrap' }, [
 				E('div', { 'class': 'gdl-bar' }, [
 					E('h3', { 'class': 'gdl-bar-title' }, 'Web 界面状态'),
-					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn])
+					E('div', { 'class': 'gdl-bar-right' }, [pillsWrap, refreshBtn, E('a', { 'class': 'btn cbi-button', 'href': L.url('admin/services/gallery-dl/logs') }, '运行日志')])
 				]),
 				installNotice,
+				actionNotice,
 				ytRow,
 				statusBody
 			]);

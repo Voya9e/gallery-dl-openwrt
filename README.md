@@ -44,6 +44,14 @@ apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.3-r1.apk
 
 安装日志可通过 `logread -e gallery-dl-install` 查看。Web 服务日志可通过 `logread -e gallery-dl-webui` 查看。
 
+## Web 界面管理与日志
+
+在 **服务 → gallery-dl** 的组件卡片中，可分别启动、停止、重装和升级 xdlwui 与 Snare。停止只在路由器本次开机期间生效。首次安装失败也可点击重装，插件会保留下载文件、Cookie、数据库和自定义配置。重装或升级可能重建共享 Python 环境，两个服务可能短暂停机。
+
+升级仅安装当前插件锁定并校验过的兼容版本。已安装版本与目标版本相同时，升级按钮不可用。手动配置的外部安装支持启动和停止，可通过原安装方式更新。
+
+点击 **运行日志** 可查看最近的安装与 Web 服务日志。
+
 ## xdlwui 下载归档
 
 xdlwui 默认把 X 媒体的下载记录存入 `/opt/gallery-dl-openwrt/xdlwui-data/x-downloads.sqlite3`。同步遇到目标路径上已有的文件时，也会将该媒体补录进归档。数据库保存在插件数据目录，切换媒体下载目录后仍使用同一份归档。

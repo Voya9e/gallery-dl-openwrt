@@ -6,6 +6,34 @@ GDL_SNARE_DATA="$GDL_HOME/snare-data"
 GDL_STATE=/var/run/gallery-dl-openwrt
 GDL_REVISION=50a10042c34750ca5739523539c4d2ccc59a1602
 GDL_SOURCE_SHA256=4010ef4d49ffcfa5bfe08daa0d4ae212611dba4c144e37e265cc88209a2c09df
+GDL_XDL_REVISION=d9bcc4ce6d3b39cb9fe1aaa31246f90b615de591
+GDL_SNARE_REVISION=0af91c04eab31bdf448e118be9ff72a90d798917
+
+webui_component() {
+	local file_hash
+	case "$1" in
+		xdlwui) current="$xdl"; destination="$GDL_XDL"; available="$GDL_XDL_REVISION" ;;
+		snare) current="$snare"; destination="$GDL_SNARE"; available="$GDL_SNARE_REVISION" ;;
+		*) return 1 ;;
+	esac
+	revision=
+	if [ -n "$current" ] && [ -r "$current/.openwrt-revision" ]; then
+		IFS= read -r revision < "$current/.openwrt-revision" || true
+	elif [ "$1" = xdlwui ] && [ "$current" = "$GDL_XDL" ]; then
+		# Older packages shipped this app.py without a revision marker.
+		file_hash="$(sha256sum "$current/app.py" 2>/dev/null)" || return 0
+		if [ "${file_hash%% *}" = 859d0b85ec05276b05287099db3ca97e6827191439b2d86f2ff7c750b6fa30ba ]; then
+			revision=d9bcc4ce6d3b39cb9fe1aaa31246f90b615de591
+		fi
+	fi
+}
+
+webui_manageable() {
+	[ -z "$current" ] || [ "$current" = "$destination" ] || return 1
+	[ ! -L "$destination" ] &&
+		{ [ ! -e "$destination" ] || [ -d "$destination" ]; }
+}
+
 
 find_xdlwui() {
 	local candidate

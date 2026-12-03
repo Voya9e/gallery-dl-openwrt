@@ -8,8 +8,8 @@ web_instance() {
 	local name="$1" user="$2" python="$3" home="$4"
 	shift 4
 	procd_open_instance "$name"
-	procd_set_param command "$python" "$@"
-	procd_set_param file /usr/libexec/gallery-dl-webui.py
+	procd_set_param command /usr/libexec/gallery-dl-webui-run "$python" "$@"
+	procd_set_param file /usr/libexec/gallery-dl-webui.py /usr/libexec/gallery-dl-webui-run
 	procd_set_param env "HOME=$home" \
 		"PATH=/usr/libexec/gallery-dl-bin:${python%/*}:/usr/sbin:/usr/bin:/sbin:/bin" \
 		"GDL_YTDLP_PYTHON=$python"
@@ -55,12 +55,13 @@ start_service() {
 	. /lib/functions/network.sh
 	scan_webuis
 	network_get_ipaddr address lan || return 0
-	if [ "$xdl_port" = "$snare_port" ]; then
+	if [ -n "$xdl" ] && [ -n "$snare" ] && [ "$xdl_port" = "$snare_port" ] &&
+	   [ ! -e "$GDL_STATE/stopped-xdlwui" ] && [ ! -e "$GDL_STATE/stopped-snare" ]; then
 		logger -t gallery-dl-webui "xdlwui and Snare need different ports (both are $xdl_port)"
 		return 1
 	fi
 
-	if [ -n "$xdl" ] && python="$(web_python "$xdl")" && [ -n "$python" ] && id gdl-xdl >/dev/null 2>&1; then
+	if [ ! -e "$GDL_STATE/stopped-xdlwui" ] && [ -n "$xdl" ] && python="$(web_python "$xdl")" && [ -n "$python" ] && id gdl-xdl >/dev/null 2>&1; then
 		if prepare_xdl_data "$xdl"; then
 			xdl_download_dir="$(uci -q get gallery-dl.main.xdl_download_dir || true)"
 			web_instance xdlwui gdl-xdl "$python" "$GDL_HOME/xdlwui-data" -B -I \
@@ -68,7 +69,7 @@ start_service() {
 		fi
 	fi
 
-	if [ -n "$snare" ] && python="$(web_python "$snare")" && [ -n "$python" ] && id gdl-snare >/dev/null 2>&1; then
+	if [ ! -e "$GDL_STATE/stopped-snare" ] && [ -n "$snare" ] && python="$(web_python "$snare")" && [ -n "$python" ] && id gdl-snare >/dev/null 2>&1; then
 		if [ "$snare" = "$GDL_SNARE" ]; then
 			snare_data="$GDL_SNARE_DATA"
 			snare_downloads="$snare_data/downloads"

@@ -1,13 +1,88 @@
 #!/bin/sh
 
 case "$1:$2" in
-	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""},"validate_directory":{"service":"","path":""}}'; exit 0 ;;
-	call:status|call:install|call:install_yt_dlp|call:validate_directory) ;;
+	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""},"validate_directory":{"service":"","path":""},"webui_action":{"service":"","action":""},"logs":{}}'; exit 0 ;;
+	call:status|call:install|call:install_yt_dlp|call:validate_directory|call:webui_action|call:logs) ;;
 	*) exit 1 ;;
 esac
 
 . /usr/share/libubox/jshn.sh
 . /usr/libexec/gallery-dl-common
+
+start_install_job() (
+	mkdir -p "$GDL_STATE" || exit 1
+	exec 8>"$GDL_STATE/request.lock"
+	flock -n 8 || exit 1
+	flock -n "$GDL_STATE/install.lock" true || exit 1
+	for name in gallery-dl-install gallery-dl-install-yt-dlp; do
+		instances="$(ubus call service list "{\"name\":\"$name\"}" 2>/dev/null)" || exit 1
+		if [ "$(jsonfilter -s "$instances" -e "@['$name'].instances.*.running" 2>/dev/null | head -n 1)" = true ]; then
+			exit 1
+		fi
+	done
+	init="$1"
+	shift
+	"/etc/init.d/$init" stop >/dev/null 2>&1 || true
+	"/etc/init.d/$init" start "$@" >/dev/null 2>&1
+)
+
+set_webui_running() (
+	mkdir -p "$GDL_STATE" || exit 1
+	exec 8>"$GDL_STATE/request.lock"
+	flock -n 8 || exit 1
+	exec 9>"$GDL_STATE/install.lock"
+	flock -n 9 || exit 1
+	marker="$GDL_STATE/stopped-$1"
+	if [ "$2" = start ]; then
+		rm -f "$marker" || exit 1
+	else
+		touch "$marker" || exit 1
+	fi
+	/etc/init.d/gallery-dl-webui start >/dev/null 2>&1
+)
+
+if [ "$2" = logs ]; then
+	json_init
+	json_add_string log "$(logread | awk '/ (gallery-dl-(install(-yt-dlp)?|webui(-run)?))(\[[0-9]+\])?:/ {print}' | tail -n 200 | tail -c 32768)"
+	json_dump
+	exit 0
+fi
+
+if [ "$2" = webui_action ]; then
+	json_load "$(cat)" && json_get_var service service && json_get_var action action
+	scan_webuis
+	accepted=0
+	error="无效的 Web UI 操作。"
+	if webui_component "$service"; then
+		case "$action" in
+			start|stop)
+				error="服务未安装或操作失败。"
+				if [ -n "$current" ] && set_webui_running "$service" "$action"; then
+					accepted=1
+				fi
+				;;
+			reinstall|upgrade)
+				error="此路径由外部管理，或已有安装任务在运行。"
+				if webui_manageable; then
+					if [ "$action" = upgrade ] && { [ -z "$current" ] || [ "$revision" = "$available" ]; }; then
+						error="没有可用的兼容升级。"
+					elif start_install_job gallery-dl-install "$action" "$service"; then
+						accepted=1
+					fi
+				fi
+				;;
+		esac
+	fi
+	if [ "$accepted" -eq 1 ]; then
+		logger -t gallery-dl-webui "$service: requested $action"
+		error=
+	fi
+	json_init
+	json_add_boolean accepted "$accepted"
+	json_add_string error "$error"
+	json_dump
+	exit 0
+fi
 
 if [ "$2" = validate_directory ]; then
 	json_load "$(cat)" && json_get_var requested service && json_get_var directory path
@@ -26,8 +101,14 @@ if [ "$2" = validate_directory ]; then
 fi
 
 add_status() {
-	local name="$1" path="$2" version="$3" port="$4" installed=0 running=0
+	local name="$1" port="$2" installed=0 running=0 manageable=0 upgrade=0
+	webui_component "$name"
+	local path="$current" version="$revision"
 	[ -n "$path" ] && installed=1
+	if webui_manageable; then
+		manageable=1
+		[ "$installed" -eq 0 ] || [ "$revision" = "$available" ] || upgrade=1
+	fi
 	if [ "$(jsonfilter -s "$services" -e "@['gallery-dl-webui'].instances.$name.running")" = true ]; then
 		running=1
 	fi
@@ -35,8 +116,10 @@ add_status() {
 	json_add_boolean running "$running"
 	json_add_int port "$port"
 	json_add_boolean installed "$installed"
+	json_add_boolean manageable "$manageable"
+	json_add_boolean upgrade "$upgrade"
 	json_add_string path "$path"
-	json_add_string version "$version"
+	json_add_string version "$(printf %.7s "$version")"
 	json_close_object
 }
 
@@ -47,7 +130,7 @@ json_init
 
 if [ "$2" = install ]; then
 	accepted=0
-	if needs_install && /etc/init.d/gallery-dl-install start >/dev/null 2>&1; then
+	if needs_install && start_install_job gallery-dl-install; then
 		accepted=1
 	fi
 	json_add_boolean accepted "$accepted"
@@ -59,7 +142,7 @@ if [ "$2" = install_yt_dlp ]; then
 	accepted=0
 	json_load "$(cat)" && json_get_var requested environment
 	if [ -n "$yt_target" ] && [ -z "$yt_path" ] && [ "$requested" = "$yt_env" ] &&
-	   /etc/init.d/gallery-dl-install-yt-dlp start "$yt_target" >/dev/null 2>&1; then
+	   start_install_job gallery-dl-install-yt-dlp "$yt_target"; then
 		accepted=1
 	fi
 	json_init
@@ -87,12 +170,8 @@ json_add_string gallery_dl "$gallery_version"
 services="$(ubus call service list '{"name":"gallery-dl-webui"}' 2>/dev/null)"
 lan="$(ubus call network.interface.lan status 2>/dev/null)"
 json_add_string address "$(jsonfilter -s "$lan" -e "@['ipv4-address'][0].address")"
-add_status xdlwui "$xdl" "" "$xdl_port"
-snare_revision=
-if [ -n "$snare" ]; then
-	snare_revision="$(cut -c1-7 "$snare/.openwrt-revision")"
-fi
-add_status snare "$snare" "$snare_revision" "$snare_port"
+add_status xdlwui "$xdl_port"
+add_status snare "$snare_port"
 json_add_boolean needs_install "$needed"
 read_status "$GDL_STATE/status"
 json_add_object installation

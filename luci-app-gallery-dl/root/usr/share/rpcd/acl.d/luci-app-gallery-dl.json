@@ -2,11 +2,11 @@
   "luci-app-gallery-dl": {
     "description": "Check and install gallery-dl Web interfaces",
     "read": {
-      "ubus": { "gallery-dl": [ "status", "validate_directory" ] },
+      "ubus": { "gallery-dl": [ "status", "validate_directory", "logs" ] },
       "uci": [ "gallery-dl" ]
     },
     "write": {
-      "ubus": { "gallery-dl": [ "install", "install_yt_dlp" ] },
+      "ubus": { "gallery-dl": [ "install", "install_yt_dlp", "webui_action" ] },
       "uci": [ "gallery-dl" ]
     }
   }

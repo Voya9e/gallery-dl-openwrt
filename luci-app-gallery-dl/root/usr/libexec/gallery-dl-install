@@ -12,7 +12,18 @@ stage=checking
 new_env=
 xdl_stage=
 snare_stage=
+service_changed=0
 status_file="$GDL_STATE/status"
+requested=
+operation="${1:-}"
+case "$operation" in
+	reinstall|upgrade)
+		requested="${2:-}"
+		case "$requested" in xdlwui|snare) ;; *) exit 1 ;; esac
+		;;
+	''|yt-dlp) ;;
+	*) exit 1 ;;
+esac
 if [ "$1" = yt-dlp ]; then
 	stage=yt_dlp
 	status_file="$GDL_STATE/yt-dlp-status"
@@ -31,6 +42,9 @@ cleanup() {
 	if [ "$code" -eq 0 ]; then
 		set_status done
 	else
+		if [ "$service_changed" -eq 1 ]; then
+			/etc/init.d/gallery-dl-webui start || true
+		fi
 		echo "gallery-dl installation failed at stage: $stage" >&2
 		set_status failed
 	fi
@@ -40,6 +54,13 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 set_status running
 scan_components
+if [ -n "$requested" ]; then
+	webui_component "$requested" && webui_manageable || exit 1
+	if [ "$1" = upgrade ] && { [ -z "$current" ] || [ "$revision" = "$available" ]; }; then
+		echo "No newer compatible release available for $requested" >&2
+		exit 1
+	fi
+fi
 
 prepare_ytdlp_runtime() {
 	local env="$1" requirement
@@ -95,7 +116,7 @@ if [ "$1" = yt-dlp ]; then
 fi
 
 # Existing managed environments need migration even when all Web UIs are present.
-if managed_venv &&
+if [ -z "$requested" ] && managed_venv &&
    [ -n "$(metadata_version "$GDL_ENV"/lib/python*/site-packages/yt_dlp-*.dist-info/METADATA)" ]; then
 	prepare_ytdlp_runtime "$GDL_ENV"
 fi
@@ -104,10 +125,14 @@ start_webuis() {
 	local xdl_python= snare_python=
 	/etc/init.d/gallery-dl-webui start || return 1
 	managed_venv && [ -f "$GDL_ENV/.gallery-dl-previous-venv" ] || return 0
-	[ -z "$xdl" ] || xdl_python="$(web_python "$xdl")"
-	[ -z "$snare" ] || snare_python="$(web_python "$snare")"
-	[ -z "$xdl" ] || [ -n "$xdl_python" ] || return 0
-	[ -z "$snare" ] || [ -n "$snare_python" ] || return 0
+	if [ -n "$xdl" ] && [ ! -e "$GDL_STATE/stopped-xdlwui" ]; then
+		xdl_python="$(web_python "$xdl")"
+		[ -n "$xdl_python" ] || return 0
+	fi
+	if [ -n "$snare" ] && [ ! -e "$GDL_STATE/stopped-snare" ]; then
+		snare_python="$(web_python "$snare")"
+		[ -n "$snare_python" ] || return 0
+	fi
 	/usr/bin/python3 -BI /usr/libexec/gallery-dl-cleanup.py \
 		"$GDL_HOME" "$xdl_python" "$snare_python" "$env_dir" "$xdl_dir" "$snare_dir" \
 		"$(uci -q get gallery-dl.main.xdl_download_dir || true)" \
@@ -115,7 +140,7 @@ start_webuis() {
 		echo "Could not finish cleaning up old Python environments" >&2
 }
 
-if ! needs_install; then
+if [ -z "$requested" ] && ! needs_install; then
 	start_webuis
 	exit 0
 fi
@@ -135,30 +160,40 @@ mkdir -p "$GDL_HOME"
 chmod 0755 "$GDL_HOME"
 install_xdl=0
 install_snare=0
-[ -n "$xdl" ] || install_xdl=1
-[ -n "$snare" ] || install_snare=1
+case "$requested" in
+	xdlwui) install_xdl=1 ;;
+	snare) install_snare=1 ;;
+	'')
+		[ -n "$xdl" ] || install_xdl=1
+		[ -n "$snare" ] || install_snare=1
+		;;
+esac
 
 if [ "$install_xdl" -eq 1 ]; then
 	stage=xdlwui
 	set_status running
-	if [ -e "$GDL_XDL" ] || [ -L "$GDL_XDL" ]; then
-		echo "Existing xdlwui directory is incomplete: $GDL_XDL" >&2
+	webui_component xdlwui && webui_manageable || exit 1
+	if [ -z "$requested" ] && [ -e "$GDL_XDL" ]; then
+		echo "Use Reinstall to repair the incomplete xdlwui installation: $GDL_XDL" >&2
 		exit 1
 	fi
 	xdl_stage="$(mktemp -d "$GDL_HOME/.xdlwui.XXXXXX")"
 	archive="$xdl_stage/xdlwui.tar.gz"
-	revision=d9bcc4ce6d3b39cb9fe1aaa31246f90b615de591
-	uclient-fetch -O "$archive" "https://codeload.github.com/Zylanera/xdlwui/tar.gz/$revision"
+	xdl_revision="$GDL_XDL_REVISION"
+	uclient-fetch -O "$archive" "https://codeload.github.com/Zylanera/xdlwui/tar.gz/$xdl_revision"
 	printf '%s  %s\n' ae43d07eb1033537d2445ee4544b1d609df4d47dfed99bdb1d3873dfccbd589e "$archive" | sha256sum -c -
 	tar -xzf "$archive" -C "$xdl_stage"
-	test -n "$(find_xdlwui "$xdl_stage/xdlwui-$revision")"
+	xdl_source="$xdl_stage/xdlwui-$xdl_revision"
+	test -n "$(find_xdlwui "$xdl_source")"
+	printf '%s\n' "$xdl_revision" > "$xdl_source/.openwrt-revision"
 fi
 
 if [ "$install_snare" -eq 1 ]; then
 	stage=snare
 	set_status running
-	if [ -e "$GDL_SNARE" ] || [ -L "$GDL_SNARE" ]; then
-		echo "Existing Snare directory is incomplete: $GDL_SNARE" >&2
+	webui_component snare && webui_manageable || exit 1
+	if [ -z "$requested" ] && [ -e "$GDL_SNARE" ]; then
+		echo "Use Reinstall to repair the incomplete Snare installation: $GDL_SNARE" >&2
 		exit 1
 	fi
 	if ! command -v patch >/dev/null 2>&1; then
@@ -167,7 +202,7 @@ if [ "$install_snare" -eq 1 ]; then
 	fi
 	snare_stage="$(mktemp -d "$GDL_HOME/.snare.XXXXXX")"
 	snare_archive="$snare_stage/snare.tar.gz"
-	snare_revision=0af91c04eab31bdf448e118be9ff72a90d798917
+	snare_revision="$GDL_SNARE_REVISION"
 	uclient-fetch -O "$snare_archive" "https://codeload.github.com/jermsmit/snare/tar.gz/$snare_revision"
 	printf '%s  %s\n' 287c0015893c4fc4165aed933f42666e98c1e0c99d360aec377bc37bf1956d91 "$snare_archive" | sha256sum -c -
 	tar -xzf "$snare_archive" -C "$snare_stage"
@@ -224,6 +259,8 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 	fi
 	if [ "$install_xdl" -eq 1 ] || [ "$xdl" = "$GDL_XDL" ]; then
 		"$new_env/bin/python" -I -c 'import flask, flask_socketio, simple_websocket'
+		"$new_env/bin/python" -BI -c 'import sys; from pathlib import Path; p = Path(sys.argv[1]); compile(p.read_bytes(), str(p), "exec")' \
+			"${xdl_source:-$xdl}/app.py"
 	fi
 	printf '%s\n' "$GDL_REVISION" > "$new_env/.gallery-dl-revision"
 	previous_env=
@@ -232,27 +269,42 @@ if [ -z "$gallery_version" ] || [ "$install_xdl" -eq 1 ] || [ "$install_snare" -
 	fi
 	printf '%s\n' "$previous_env" > "$new_env/.gallery-dl-previous-venv"
 	chmod 0755 "$new_env"
+fi
+
+replace_webui() {
+	local name="$1" source="$2" destination="$3" instances
+	stage="$name"
+	set_status running
+	instances="$(ubus call service list '{"name":"gallery-dl-webui"}')" || return 1
+	if [ -n "$(jsonfilter -s "$instances" -e "@['gallery-dl-webui'].instances.$name.running" 2>/dev/null)" ]; then
+		/etc/init.d/gallery-dl-webui stop "$name" || return 1
+	fi
+	service_changed=1
+	/usr/bin/python3 -BI /usr/libexec/gallery-dl-replace-webui.py "$name" "$source" "$destination"
+}
+
+if [ "$install_xdl" -eq 1 ]; then
+	replace_webui xdlwui "$xdl_source" "$GDL_XDL"
+fi
+if [ "$install_snare" -eq 1 ]; then
+	replace_webui snare "$snare_source" "$GDL_SNARE"
+fi
+if [ -n "$new_env" ]; then
 	ln -s "${new_env##*/}" "$new_env/current"
 	/usr/bin/python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
 		"$new_env/current" "$GDL_ENV"
 	new_env=
 fi
-
-if [ "$install_xdl" -eq 1 ]; then
-	stage=xdlwui
-	set_status running
-	/usr/bin/python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
-		"$xdl_stage/xdlwui-$revision" "$GDL_XDL"
-fi
-if [ "$install_snare" -eq 1 ]; then
-	stage=snare
-	set_status running
-	/usr/bin/python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
-		"$snare_source" "$GDL_SNARE"
-fi
 stage=checking
 scan_components
-! needs_install || exit 1
+case "$requested" in
+	xdlwui) [ -n "$xdl" ] ;;
+	snare) [ -n "$snare" ] ;;
+	'') ! needs_install ;;
+esac
 stage=webui
 set_status running
+if [ "$operation" = reinstall ]; then
+	rm -f "$GDL_STATE/stopped-$requested"
+fi
 start_webuis
