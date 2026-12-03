@@ -20,7 +20,7 @@ const statusRPC = declare('status', [], { '': {} });
 const installRPC = declare('install', [], { accepted: false });
 const ytRPC = declare('install_yt_dlp', ['environment'], { accepted: false });
 const actionRPC = declare('webui_action', ['service', 'action'], { '': {} });
-const directoryRPC = declare('validate_directory', ['service', 'path'], { '': {} });
+const grantDirectoryRPC = declare('grant_directory', ['service', 'path'], { '': {} });
 const access = rpc.declare({
 	object: 'session', method: 'access', params: ['scope', 'object', 'function'],
 	expect: { access: false }
@@ -144,10 +144,10 @@ function addSettings(section) {
 		const mountKey = prefix + '_download_mount';
 		const fallback = id === 'xdlwui' ? 'xdlwui 的默认目录' : 'Snare 自身设置';
 		const option = directory(key, name + ' 下载目录',
-			'使用外接存储时请先挂载，并授予 ' + user + ' 读写权限。留空时使用' + fallback + '。',
+			'磁盘已挂载时，保存会按需为 ' + user + ' 授权。留空时使用' + fallback + '。',
 			'/mnt/sda1/' + id + '-downloads');
 		option.write = function(sectionId, value) {
-			return directoryRPC(id, value).then(result => {
+			return grantDirectoryRPC(id, value).then(result => {
 				if (!result.valid)
 					throw new Error(result.error || '无法验证下载目录。');
 				uci.set('gallery-dl', sectionId, key, value);

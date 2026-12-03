@@ -1,14 +1,16 @@
+import fcntl
 import importlib.util
 import json
 import os
 import pwd
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 
-def configured_directory(value, *protected_paths):
+def checked_directory_path(value, *protected_paths):
     path = Path(value)
     if not path.is_absolute():
         raise ValueError(f"Download directory must be absolute: {value}")
@@ -17,6 +19,11 @@ def configured_directory(value, *protected_paths):
         protected = protected.resolve()
         if path.is_relative_to(protected) or protected.is_relative_to(path):
             raise ValueError(f"Download directory overlaps service data: {path}")
+    return path
+
+
+def configured_directory(value, *protected_paths):
+    path = checked_directory_path(value, *protected_paths)
     if not path.is_dir() or not os.access(path, os.R_OK | os.W_OK | os.X_OK):
         raise ValueError(f"Download directory must exist and be readable and writable: {path}")
     return path
@@ -59,13 +66,24 @@ def protected_directories(name, source, home):
     return [home / "snare.db", home / "cookies"]
 
 
-def validate_download_directory(name, source, value):
+def validate_download_directory(name, source, value, grant=False):
     user = pwd.getpwnam({"xdlwui": "gdl-xdl", "snare": "gdl-snare"}[name])
     home = Path("/opt/gallery-dl-openwrt") / (
         "xdlwui-data" if name == "xdlwui" else "snare-data"
     )
     if name == "snare" and source != Path("/opt/gallery-dl-openwrt/snare"):
         home = source / "data"
+    protected = protected_directories(name, source, home)
+    if grant:
+        path = checked_directory_path(value, *protected)
+        mount = Path(download_mount(path))
+        if mount not in mounted_directories():
+            raise ValueError(f"目标磁盘尚未挂载：{mount}")
+        if not path.is_dir():
+            raise ValueError(f"下载目录不存在：{path}")
+        if not service_access(user, path, os.R_OK | os.W_OK | os.X_OK):
+            grant_directory_access(user, path, mount, source)
+        return {"valid": True, "mount": str(mount)}
     if os.geteuid() == 0:
         os.setgroups(os.getgrouplist(user.pw_name, user.pw_gid))
         os.setgid(user.pw_gid)
@@ -74,8 +92,80 @@ def validate_download_directory(name, source, value):
     problem = directory_problem(value, mount)
     if problem:
         raise ValueError(problem)
-    configured_directory(value, *protected_directories(name, source, home))
+    configured_directory(value, *protected)
     return {"valid": True, "mount": str(mount)}
+
+
+
+def service_access(user, path, mode):
+    result = subprocess.run(
+        [sys.executable, "-BI", "-c",
+         "import os,sys; sys.exit(not os.access(sys.argv[1], int(sys.argv[2])))",
+         str(path), str(mode)],
+        user=user.pw_uid,
+        group=user.pw_gid,
+        extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
+        timeout=2,
+    )
+    return result.returncode == 0
+
+
+def grant_directory_access(user, path, mount, source):
+    source = source.resolve()
+    if (
+        path == mount or not path.is_relative_to(mount)
+        or not any(mount.is_relative_to(root) for root in (Path("/mnt"), Path("/media")))
+        or path.is_relative_to(source) or source.is_relative_to(path)
+    ):
+        raise ValueError("自动授权仅适用于 /mnt 或 /media 下已挂载磁盘中的下载子目录。")
+    if not service_access(user, path.parent, os.X_OK):
+        raise ValueError(f"{user.pw_name} 无法穿过下载目录的上级路径：{path.parent}")
+
+    # Pin the target directory and avoid following a replacement symlink.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for component in path.parts[1:]:
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        target = f"/proc/self/fd/{fd}"
+        if Path(os.readlink(target)) != path or mount not in mounted_directories():
+            raise ValueError("下载目录在授权期间发生变化，请重试。")
+        acl = subprocess.check_output(
+            ["/usr/bin/getfacl", "-canE", "--", target], pass_fds=(fd,), timeout=2,
+        )
+        uid = str(user.pw_uid).encode()
+        owner = os.fstat(fd).st_uid == user.pw_uid
+        if not owner:
+            # Do not expand the ACL mask if it would grant access to other accounts.
+            entries = [line.split(b":") for line in acl.splitlines() if line]
+            mask = next((perms for tag, _, perms in entries if tag == b"mask"), b"rwx")
+            for tag, qualifier, perms in entries:
+                affected = tag == b"group" or (tag == b"user" and qualifier not in (b"", uid))
+                if affected and set(perms) - set(mask) - {ord("-")}:
+                    raise ValueError("现有 ACL 限制了其他账号的权限，请手动为服务账号授权。")
+        entry = "u::rwx" if owner else f"u:{user.pw_uid}:rwx"
+        subprocess.run(
+            ["/usr/bin/setfacl", *(["-n"] if owner else []), "-m", entry, "--", target],
+            pass_fds=(fd,), check=True, timeout=2,
+        )
+        try:
+            if (
+                mount not in mounted_directories()
+                or not os.path.samestat(os.stat(path), os.fstat(fd))
+                or not service_access(user, path, os.R_OK | os.W_OK | os.X_OK)
+            ):
+                raise ValueError(f"授权后 {user.pw_name} 仍无法读写下载目录：{path}")
+        except (ValueError, OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["/usr/bin/setfacl", "-n", "--set-file=-", "--", target],
+                input=acl, pass_fds=(fd,), check=True, timeout=2,
+            )
+            raise
+    finally:
+        os.close(fd)
 
 
 def wait_for_directory(value, mount):
@@ -198,9 +288,13 @@ def run_snare(source, address, port, output):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    if sys.argv[1] == "--validate-directory":
+    if sys.argv[1] in ("--validate-directory", "--grant-directory"):
         try:
-            result = validate_download_directory(sys.argv[2], Path(sys.argv[3]), sys.argv[4])
+            result = validate_download_directory(
+                sys.argv[2], Path(sys.argv[3]), sys.argv[4], grant=sys.argv[1] == "--grant-directory",
+            )
+        except subprocess.SubprocessError:
+            result = {"valid": False, "error": "自动授权失败，请检查文件系统是否支持 POSIX ACL。"}
         except (ValueError, OSError, KeyError) as error:
             result = {"valid": False, "error": str(error)}
         print(json.dumps(result))

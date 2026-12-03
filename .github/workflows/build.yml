@@ -83,7 +83,7 @@ jobs:
             -e 's#https://git.openwrt.org/project/luci.git#https://github.com/openwrt/luci.git#' \
             feeds.conf
           ./scripts/feeds update base packages luci
-          ./scripts/feeds install luci-base rpcd jshn cgi-io quickjs
+          ./scripts/feeds install luci-base rpcd jshn cgi-io quickjs acl
 
           package=package/luci-app-gallery-dl
           cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"

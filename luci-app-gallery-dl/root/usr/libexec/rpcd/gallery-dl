@@ -1,8 +1,8 @@
 #!/bin/sh
 
 case "$1:$2" in
-	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""},"validate_directory":{"service":"","path":""},"webui_action":{"service":"","action":""},"logs":{}}'; exit 0 ;;
-	call:status|call:install|call:install_yt_dlp|call:validate_directory|call:webui_action|call:logs) ;;
+	list:) printf '%s\n' '{"status":{},"install":{},"install_yt_dlp":{"environment":""},"validate_directory":{"service":"","path":""},"grant_directory":{"service":"","path":""},"webui_action":{"service":"","action":""},"logs":{}}'; exit 0 ;;
+	call:status|call:install|call:install_yt_dlp|call:validate_directory|call:grant_directory|call:webui_action|call:logs) ;;
 	*) exit 1 ;;
 esac
 
@@ -84,8 +84,11 @@ if [ "$2" = webui_action ]; then
 	exit 0
 fi
 
-if [ "$2" = validate_directory ]; then
-	json_load "$(cat)" && json_get_var requested service && json_get_var directory path
+if [ "$2" = validate_directory ] || [ "$2" = grant_directory ]; then
+	if ! { json_load "$(cat)" && json_get_var requested service && json_get_var directory path; }; then
+		printf '%s\n' '{"valid":false,"error":"Invalid download directory request"}'
+		exit 0
+	fi
 	scan_webuis
 	case "$requested" in
 		xdlwui) source="$xdl" ;;
@@ -96,8 +99,10 @@ if [ "$2" = validate_directory ]; then
 		printf '%s\n' '{"valid":false,"error":"Install Python before selecting a download directory"}'
 		exit 0
 	fi
+	mode=--validate-directory
+	[ "$2" != grant_directory ] || mode=--grant-directory
 	exec /usr/bin/python3 -BI /usr/libexec/gallery-dl-webui.py \
-		--validate-directory "$requested" "${source:-/opt/gallery-dl-openwrt/$requested}" "$directory"
+		"$mode" "$requested" "${source:-/opt/gallery-dl-openwrt/$requested}" "$directory"
 fi
 
 add_status() {

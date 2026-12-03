@@ -14,7 +14,7 @@ define Package/luci-app-gallery-dl
   SUBMENU:=3. Applications
   TITLE:=Gallery download Web UI setup
   USERID:=gdl-xdl:gdl-xdl gdl-snare:gdl-snare
-  DEPENDS:=+luci-base +rpcd +jshn +flock +uclient-fetch +quickjs
+  DEPENDS:=+luci-base +rpcd +jshn +flock +uclient-fetch +quickjs +acl
 endef
 
 define Package/luci-app-gallery-dl/conffiles

@@ -6,7 +6,7 @@
       "uci": [ "gallery-dl" ]
     },
     "write": {
-      "ubus": { "gallery-dl": [ "install", "install_yt_dlp", "webui_action" ] },
+      "ubus": { "gallery-dl": [ "install", "install_yt_dlp", "webui_action", "grant_directory" ] },
       "uci": [ "gallery-dl" ]
     }
   }
