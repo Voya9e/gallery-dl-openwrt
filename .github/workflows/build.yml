@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -20,10 +21,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
-      package_version: ${{ steps.package.outputs.version }}
+      package_version: ${{ steps.version.outputs.package_version }}
     env:
-      # Build 14 still uses 0.2.2 and the previous revision formula.
-      VERSION_BASE_RUN: '15'
+      # Runs up to 21 used the previous version format.
+      FIRST_DATED_RUN: '22'
       SDK_URL: https://downloads.openwrt.org/releases/25.12.5/targets/mediatek/filogic/openwrt-sdk-25.12.5-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst
       SDK_SHA256: ff4a38a397caa2cfe1c39e18f84ddede14878221b3593c3f2c4cfe24e3ec4c25
 
@@ -31,6 +32,35 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Calculate date-based package version
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run=$(gh api "$api/runs/$GITHUB_RUN_ID")
+          created_at=$(jq -er '.created_at' <<< "$run")
+          workflow_id=$(jq -er '.workflow_id' <<< "$run")
+          local_day=$(TZ=Asia/Shanghai date -d "$created_at" +%F)
+          next_day=$(TZ=Asia/Shanghai date -d "$local_day +1 day" +%F)
+          day_start=$(date -u -d "TZ=\"Asia/Shanghai\" $local_day 00:00:00" +%FT%TZ)
+          day_end=$(date -u -d "TZ=\"Asia/Shanghai\" $next_day 00:00:00" +%FT%TZ)
+          build_release=$(gh api --paginate -X GET "$api/workflows/$workflow_id/runs" \
+            -f per_page=100 -f "created=$day_start..$day_end" |
+            jq -ser --arg start "$day_start" --arg end "$day_end" \
+              --argjson first "$FIRST_DATED_RUN" --argjson number "$GITHUB_RUN_NUMBER" '
+                [.[].workflow_runs[]
+                  | select(.created_at >= $start and .created_at < $end)
+                  | .run_number
+                  | select(. >= $first and . <= $number)] | unique
+                | if index($number) == null then error("Current run not found in its build day")
+                  else length end')
+          version="${local_day//-/}"
+          printf 'version=%s\nrelease=%s\npackage_version=%s-r%s\n' \
+            "$version" "$build_release" "$version" "$build_release" >> "$GITHUB_OUTPUT"
 
       - name: Check package source
         env:
@@ -71,8 +101,10 @@ jobs:
           printf 'SDK_DIR=%s\n' "$sdk" >> "$GITHUB_ENV"
 
       - name: Build and verify LuCI package
-        id: package
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_RELEASE: ${{ steps.version.outputs.release }}
         run: |
           set -euo pipefail
           cd "$SDK_DIR"
@@ -87,27 +119,15 @@ jobs:
 
           package=package/luci-app-gallery-dl
           cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"
-          version=$(sed -n 's/^PKG_VERSION:=//p' "$package/Makefile")
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          release=$(sed -n 's/^PKG_RELEASE:=\([0-9][0-9]*\)$/\1/p' "$package/Makefile")
-          [[ "$release" =~ ^[1-9]$ ]]
-          if (( GITHUB_RUN_NUMBER < VERSION_BASE_RUN )); then
-            echo "Build number predates the version baseline" >&2
-            exit 1
-          fi
-          IFS=. read -r major minor patch <<< "$version"
-          revision_index=$((release - 1 + GITHUB_RUN_NUMBER - VERSION_BASE_RUN))
-          version="$major.$minor.$((10#$patch + revision_index / 9))"
-          build_release=$((revision_index % 9 + 1))
           sed -i \
-            -e "s/^PKG_VERSION:=.*/PKG_VERSION:=$version/" \
-            -e "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$build_release/" "$package/Makefile"
+            -e "s/^PKG_VERSION:=.*/PKG_VERSION:=$VERSION/" \
+            -e "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$BUILD_RELEASE/" "$package/Makefile"
           printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\n' >> .config
           make defconfig
           grep -qx 'CONFIG_PACKAGE_luci-app-gallery-dl=m' .config
           make -j"$(nproc)" package/luci-app-gallery-dl/compile V=s
 
-          apk="bin/packages/aarch64_cortex-a53/base/luci-app-gallery-dl-$version-r$build_release.apk"
+          apk="bin/packages/aarch64_cortex-a53/base/luci-app-gallery-dl-$VERSION-r$BUILD_RELEASE.apk"
           test -s "$apk"
           unpacked="$RUNNER_TEMP/apk-check"
           mkdir -p "$unpacked"
@@ -123,7 +143,6 @@ jobs:
           cp "$apk" "$GITHUB_WORKSPACE/dist/"
           cd "$GITHUB_WORKSPACE/dist"
           sha256sum -- *.apk > SHA256SUMS
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Upload verified APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -159,8 +178,8 @@ jobs:
           set -euo pipefail
           cd dist
           sha256sum --check SHA256SUMS
-          tag="build-$GITHUB_RUN_NUMBER"
-          title="v$PACKAGE_VERSION"
+          tag="$PACKAGE_VERSION"
+          title="$PACKAGE_VERSION"
           if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
             if [[ "$draft" == true ]]; then
               gh release upload "$tag" --clobber -- *.apk SHA256SUMS

@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-gallery-dl
-PKG_VERSION:=0.2.3
+PKG_VERSION:=$(shell TZ=Asia/Shanghai date +%Y%m%d)
 PKG_RELEASE:=2
 PKG_LICENSE:=MIT
 PKGARCH:=all

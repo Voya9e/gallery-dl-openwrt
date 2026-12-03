@@ -12,7 +12,7 @@ OpenWrt LuCI 插件，用于检测、安装和启动 xdlwui 与 Snare。
 从 [Releases](https://github.com/Voya9e/gallery-dl-openwrt/releases) 下载 APK，上传至 OpenWrt 25.12 的 `/tmp`。将下例的文件名替换为实际下载的文件名。
 
 ```sh
-apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.3-r1.apk
+apk add --allow-untrusted /tmp/luci-app-gallery-dl-20261203-r1.apk
 ```
 
 进入 **服务 → gallery-dl**。插件在后台安装缺失组件。管理员打开页面后可以查看安装进度和服务状态。首次安装需要访问 OpenWrt 软件源、PyPI、GitHub 和 Codeberg。安装失败时，可点击「重新检测」重试。
@@ -70,6 +70,6 @@ make package/luci-app-gallery-dl/compile V=s
 
 APK 在 SDK 的 `bin/packages/` 下面。
 
-GitHub Actions 的 APK 修订号使用 `r1` 到 `r9`。下一次构建会增加补丁版本并回到 `r1`，例如从 `0.2.3-r9` 升到 `0.2.4-r1`。Release 标题使用进位后的版本。编号按工作流运行次数计算，失败的构建也会占用编号，重跑同一次构建沿用原编号。手动设定新的版本起点时，同时更新 Makefile 的版本和构建工作流中的 `VERSION_BASE_RUN`。
+GitHub Actions 按工作流触发时的北京时间生成版本号。每天从 r1 开始，同一天可以继续增加到 r10、r11 等。例如 2026 年 12 月 3 日第一次构建的版本是 20261203-r1，APK 文件名、Release 标题和标签使用相同版本。失败或取消的构建也会占用编号，重跑同一次构建沿用原编号。
 
 GitHub Actions 每天北京时间 08:17 检查 Codeberg 的 `master`。发现新提交后，先验证源码能安装，再更新锁定的提交和 SHA-256，并构建 OpenWrt APK 预发布包。也可在 [Actions](https://github.com/Voya9e/gallery-dl-openwrt/actions/workflows/sync-upstream.yml) 手动运行 **Sync gallery-dl from Codeberg**。
