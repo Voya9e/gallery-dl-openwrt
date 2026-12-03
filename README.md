@@ -44,6 +44,12 @@ apk add --allow-untrusted /tmp/luci-app-gallery-dl-0.2.3-r1.apk
 
 安装日志可通过 `logread -e gallery-dl-install` 查看。Web 服务日志可通过 `logread -e gallery-dl-webui` 查看。
 
+## xdlwui 下载归档
+
+xdlwui 默认把 X 媒体的下载记录存入 `/opt/gallery-dl-openwrt/xdlwui-data/x-downloads.sqlite3`。同步遇到目标路径上已有的文件时，也会将该媒体补录进归档。数据库保存在插件数据目录，切换媒体下载目录后仍使用同一份归档。
+
+如果之前已在 gallery-dl 配置中指定归档路径或写入事件，xdlwui 会沿用已有设置。启用归档后，已记录的媒体即使被移走或删除，同步时也会跳过。
+
 ## 构建
 
 将 `luci-app-gallery-dl` 目录放进 OpenWrt 25.12 SDK 的 `package/`，安装 LuCI feed 的 `luci-base` 后执行。

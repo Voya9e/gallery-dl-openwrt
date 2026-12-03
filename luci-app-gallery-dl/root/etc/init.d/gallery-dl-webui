@@ -9,6 +9,7 @@ web_instance() {
 	shift 4
 	procd_open_instance "$name"
 	procd_set_param command "$python" "$@"
+	procd_set_param file /usr/libexec/gallery-dl-webui.py
 	procd_set_param env "HOME=$home" \
 		"PATH=/usr/libexec/gallery-dl-bin:${python%/*}:/usr/sbin:/usr/bin:/sbin:/bin" \
 		"GDL_YTDLP_PYTHON=$python"
@@ -31,11 +32,12 @@ web_instance() {
 
 prepare_xdl_data() {
 	local subdir
-	# Older managed installations used root-owned data next to the source.
-	chmod 0755 "$GDL_XDL" || return 1
 	mkdir -p "$GDL_HOME/xdlwui-data" &&
 		chown gdl-xdl:gdl-xdl "$GDL_HOME/xdlwui-data" &&
 		chmod 0700 "$GDL_HOME/xdlwui-data" || return 1
+	[ "$1" = "$GDL_XDL" ] || return 0
+	# Older managed installations used root-owned data next to the source.
+	chmod 0755 "$GDL_XDL" || return 1
 	[ ! -f "$GDL_XDL/.openwrt-data-owned" ] || return 0
 	for subdir in config downloads logs; do
 		[ ! -L "$GDL_XDL/$subdir" ] || continue
@@ -59,7 +61,7 @@ start_service() {
 	fi
 
 	if [ -n "$xdl" ] && python="$(web_python "$xdl")" && [ -n "$python" ] && id gdl-xdl >/dev/null 2>&1; then
-		if [ "$xdl" != "$GDL_XDL" ] || prepare_xdl_data; then
+		if prepare_xdl_data "$xdl"; then
 			xdl_download_dir="$(uci -q get gallery-dl.main.xdl_download_dir || true)"
 			web_instance xdlwui gdl-xdl "$python" "$GDL_HOME/xdlwui-data" -B -I \
 				/usr/libexec/gallery-dl-webui.py xdlwui "$xdl" "$address" "$xdl_port" "$xdl_download_dir"

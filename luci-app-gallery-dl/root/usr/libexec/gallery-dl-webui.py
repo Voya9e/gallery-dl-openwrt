@@ -92,6 +92,30 @@ def wait_for_directory(value, mount):
         time.sleep(5)
 
 
+def configure_xdlwui_archive(module):
+    from gallery_dl import config
+
+    custom_config = {}
+    config.load(conf=custom_config)
+    extractor = custom_config.get("extractor", {})
+    twitter = extractor.get("twitter", {})
+    defaults = {
+        "archive": str(Path.home() / "x-downloads.sqlite3"),
+        "archive-event": ["after", "skip"],
+    }
+    get_config = module.get_gdl_config
+
+    def get_archived_config():
+        settings = get_config()
+        options = settings.setdefault("extractor", {}).setdefault("twitter", {})
+        for key, value in defaults.items():
+            if key not in twitter and key not in extractor:
+                options.setdefault(key, value)
+        return settings
+
+    module.get_gdl_config = get_archived_config
+
+
 def run_xdlwui(source, address, port, output):
     from flask import abort, request
 
@@ -101,6 +125,7 @@ def run_xdlwui(source, address, port, output):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    configure_xdlwui_archive(module)
     if output:
         module.DOWNLOAD_DIR = configured_directory(
             output, module.CONFIG_DIR, module.LOG_DIR, Path.home()
