@@ -4,11 +4,12 @@ PKG_NAME:=luci-app-gallery-dl
 PKG_VERSION:=$(shell TZ=Asia/Shanghai date +%Y%m%d)
 PKG_RELEASE:=2
 PKG_LICENSE:=MIT
-PKGARCH:=all
+PKG_CONFIG_DEPENDS:=CONFIG_PACKAGE_gallery-dl-preload
 
 include $(INCLUDE_DIR)/package.mk
 
 define Package/luci-app-gallery-dl
+  PKGARCH:=all
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
@@ -21,7 +22,33 @@ define Package/luci-app-gallery-dl/conffiles
 /etc/config/gallery-dl
 endef
 
+define Package/gallery-dl-preload
+  SECTION:=multimedia
+  CATEGORY:=Multimedia
+  TITLE:=Preinstalled gallery-dl, xdlwui and Snare for Filogic
+  DEPENDS:=@TARGET_mediatek_filogic +luci-app-gallery-dl +python3 +python3-sqlite3 +ffmpeg +ca-bundle +libgcc
+endef
+
 define Build/Compile
+endef
+
+ifneq ($(CONFIG_PACKAGE_gallery-dl-preload),)
+include ./preload/downloads.mk
+
+define Build/Compile
+	sh ./preload/stage.sh "$(DL_DIR)" "$(PKG_BUILD_DIR)/preload"
+endef
+endif
+
+define Package/gallery-dl-preload/install
+	$(INSTALL_DIR) $(1)/usr/lib/gallery-dl-preload
+	$(CP) $(PKG_BUILD_DIR)/preload/runtime/. $(1)/usr/lib/gallery-dl-preload/
+endef
+
+define Package/gallery-dl-preload/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/gallery-dl-webui start
+exit 0
 endef
 
 define Package/luci-app-gallery-dl/install
@@ -49,3 +76,4 @@ exit 0
 endef
 
 $(eval $(call BuildPackage,luci-app-gallery-dl))
+$(eval $(call BuildPackage,gallery-dl-preload))

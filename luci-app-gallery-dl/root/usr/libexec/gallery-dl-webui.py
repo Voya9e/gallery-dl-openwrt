@@ -71,7 +71,7 @@ def validate_download_directory(name, source, value, grant=False):
     home = Path("/opt/gallery-dl-openwrt") / (
         "xdlwui-data" if name == "xdlwui" else "snare-data"
     )
-    if name == "snare" and source != Path("/opt/gallery-dl-openwrt/snare"):
+    if name == "snare" and source not in (Path("/opt/gallery-dl-openwrt/snare"), Path("/usr/lib/gallery-dl-preload/snare")):
         home = source / "data"
     protected = protected_directories(name, source, home)
     if grant:
@@ -209,6 +209,9 @@ def configure_xdlwui_archive(module):
 def run_xdlwui(source, address, port, output):
     from flask import abort, request
 
+    if source == Path("/usr/lib/gallery-dl-preload/xdlwui"):
+        for directory in ("config", "logs", "downloads"):
+            (Path.home() / directory).mkdir(mode=0o700, exist_ok=True)
     os.chdir(source)
     sys.path.insert(0, str(source))
     spec = importlib.util.spec_from_file_location("app", source / "app.py")

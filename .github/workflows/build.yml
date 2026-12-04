@@ -87,7 +87,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential file gawk gcc-multilib g++-multilib gettext \
-            libncurses-dev libssl-dev python3-setuptools rsync unzip zstd
+            libncurses-dev libssl-dev python3-setuptools python3-wheel patchelf rsync unzip zstd
 
       - name: Download and verify OpenWrt SDK
         run: |
@@ -115,16 +115,17 @@ jobs:
             -e 's#https://git.openwrt.org/project/luci.git#https://github.com/openwrt/luci.git#' \
             feeds.conf
           ./scripts/feeds update base packages luci
-          ./scripts/feeds install luci-base rpcd jshn cgi-io quickjs acl
+          ./scripts/feeds install luci-base rpcd jshn cgi-io quickjs acl python3 python3-sqlite3 ffmpeg ca-bundle
 
           package=package/luci-app-gallery-dl
           cp -a "$GITHUB_WORKSPACE/luci-app-gallery-dl" "$package"
           sed -i \
             -e "s/^PKG_VERSION:=.*/PKG_VERSION:=$VERSION/" \
             -e "s/^PKG_RELEASE:=.*/PKG_RELEASE:=$BUILD_RELEASE/" "$package/Makefile"
-          printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\n' >> .config
+          printf 'CONFIG_PACKAGE_luci-app-gallery-dl=m\nCONFIG_PACKAGE_gallery-dl-preload=m\n' >> .config
           make defconfig
           grep -qx 'CONFIG_PACKAGE_luci-app-gallery-dl=m' .config
+          grep -qx 'CONFIG_PACKAGE_gallery-dl-preload=m' .config
           make -j"$(nproc)" package/luci-app-gallery-dl/compile V=s
 
           apk="bin/packages/aarch64_cortex-a53/base/luci-app-gallery-dl-$VERSION-r$BUILD_RELEASE.apk"
@@ -140,7 +141,17 @@ jobs:
           test -x "$unpacked/usr/libexec/gallery-dl-bin/yt-dlp"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp "$apk" "$GITHUB_WORKSPACE/dist/"
+          preload="bin/packages/aarch64_cortex-a53/base/gallery-dl-preload-$VERSION-r$BUILD_RELEASE.apk"
+          preload_root="$RUNNER_TEMP/preload-check"
+          mkdir -p "$preload_root"
+          staging_dir/host/bin/apk --allow-untrusted extract --destination "$preload_root" "$preload"
+          runtime="$preload_root/usr/lib/gallery-dl-preload"
+          test -x "$runtime/venv/bin/gallery-dl"
+          test -f "$runtime/xdlwui/app.py"
+          test -f "$runtime/snare/backend/main.py"
+          test -f "$runtime/venv/lib/python3.13/site-packages/yt_dlp_ejs/__init__.py"
+          readelf -h "$runtime"/venv/lib/python3.13/site-packages/pydantic_core/_pydantic_core*.so | grep -q AArch64
+          cp "$apk" "$preload" "$GITHUB_WORKSPACE/dist/"
           cd "$GITHUB_WORKSPACE/dist"
           sha256sum -- *.apk > SHA256SUMS
 

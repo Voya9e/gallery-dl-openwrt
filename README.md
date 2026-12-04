@@ -7,6 +7,18 @@ OpenWrt LuCI 插件，用于检测、安装和启动 xdlwui 与 Snare。
 | [xdlwui](https://github.com/Zylanera/xdlwui) | X 帖子、账号媒体和收藏下载 | `http://路由器LAN地址:5000/` |
 | [Snare](https://github.com/jermsmit/snare) | 其他受支持平台的下载、任务历史和下载文件管理 | `http://路由器LAN地址:9080/` |
 
+## 编译进 RAX3000M 固件
+
+将本仓库的 `luci-app-gallery-dl/` 作为一个完整的软件包目录加入 OpenWrt 25.12 的 mediatek/filogic 构建树。在固件配置中选中：
+
+```text
+CONFIG_PACKAGE_gallery-dl-preload=y
+```
+
+这个选项同时选中 LuCI、Python 3.13、SQLite、FFmpeg 和 QuickJS。构建机下载并校验固定版本的 gallery-dl、xdlwui、Snare 和 AArch64/musl Python 依赖，应用 Snare 补丁，并打包匹配的 yt-dlp 与 EJS。Debian/Ubuntu 构建机需要安装 `python3-setuptools python3-wheel patchelf unzip patch`。在全新固件上，两个服务都从固件启动，首次开机无需运行 pip。
+
+预装程序位于 `/usr/lib/gallery-dl-preload`，随固件或同版本的预装 APK 升级。xdlwui 将配置、日志和默认下载写入 `/opt/gallery-dl-openwrt/xdlwui-data`；Snare 使用 `/opt/gallery-dl-openwrt/snare-data`。已有手动配置和已安装的托管 WebUI 优先。只选 `luci-app-gallery-dl` 可继续使用下方的在线安装方式。
+
 ## 安装
 
 从 [Releases](https://github.com/Voya9e/gallery-dl-openwrt/releases) 下载 APK，上传至 OpenWrt 25.12 的 `/tmp`。将下例的文件名替换为实际下载的文件名。

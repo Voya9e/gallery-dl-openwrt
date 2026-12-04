@@ -70,7 +70,7 @@ start_service() {
 	fi
 
 	if [ ! -e "$GDL_STATE/stopped-snare" ] && [ -n "$snare" ] && python="$(web_python "$snare")" && [ -n "$python" ] && id gdl-snare >/dev/null 2>&1; then
-		if [ "$snare" = "$GDL_SNARE" ]; then
+		if [ "$snare" = "$GDL_SNARE" ] || [ "$snare" = "$GDL_PRELOAD/snare" ]; then
 			snare_data="$GDL_SNARE_DATA"
 			snare_downloads="$snare_data/downloads"
 			[ ! -L "$snare_data" ] &&

@@ -1,4 +1,5 @@
 GDL_HOME=/opt/gallery-dl-openwrt
+GDL_PRELOAD=/usr/lib/gallery-dl-preload
 GDL_ENV="$GDL_HOME/venv"
 GDL_XDL="$GDL_HOME/xdlwui"
 GDL_SNARE="$GDL_HOME/snare"
@@ -7,6 +8,8 @@ GDL_STATE=/var/run/gallery-dl-openwrt
 GDL_REVISION=f43519b0efa89c52b89fb8a806f9013a1324bd81
 GDL_SOURCE_SHA256=8027cf99318fa5cf6cda08a0ec594180ef28a1de7b10a130d07690222c41a8d2
 GDL_XDL_REVISION=d9bcc4ce6d3b39cb9fe1aaa31246f90b615de591
+GDL_XDL_SHA256=ae43d07eb1033537d2445ee4544b1d609df4d47dfed99bdb1d3873dfccbd589e
+GDL_SNARE_SHA256=287c0015893c4fc4165aed933f42666e98c1e0c99d360aec377bc37bf1956d91
 GDL_SNARE_REVISION=0af91c04eab31bdf448e118be9ff72a90d798917
 
 webui_component() {
@@ -63,6 +66,7 @@ find_snare() {
 web_python() {
 	local candidate
 	case "$1" in
+		"$GDL_PRELOAD/xdlwui"|"$GDL_PRELOAD/snare") set -- "$GDL_PRELOAD/venv" ;;
 		"$GDL_XDL"|"$GDL_SNARE") set -- "$GDL_ENV" "$env_dir" ;;
 		*) set -- "$env_dir" "$1/venv" "$1/.venv" "$GDL_ENV" ;;
 	esac
@@ -98,8 +102,8 @@ scan_webuis() {
 	case "$xdl_dir" in /*) ;; *) xdl_dir= ;; esac
 	case "$snare_dir" in /*) ;; *) snare_dir= ;; esac
 
-	xdl="$(find_xdlwui "$xdl_dir" "$GDL_XDL" /opt/xdlwui /opt/gallery-dl/xdlwui /usr/share/xdlwui /usr/lib/xdlwui /root/xdlwui)"
-	snare="$(find_snare "$snare_dir" "$GDL_SNARE" /opt/snare)"
+	xdl="$(find_xdlwui "$xdl_dir" "$GDL_XDL" "$GDL_PRELOAD/xdlwui" /opt/xdlwui /opt/gallery-dl/xdlwui /usr/share/xdlwui /usr/lib/xdlwui /root/xdlwui)"
+	snare="$(find_snare "$snare_dir" "$GDL_SNARE" "$GDL_PRELOAD/snare" /opt/snare)"
 	xdl_port="$(web_port xdl_port 5000)"
 	snare_port="$(web_port snare_port 9080)"
 }
@@ -143,6 +147,8 @@ scan_yt_dlp() {
 		yt_env="$env_dir"
 	elif valid_venv "$GDL_ENV"; then
 		yt_env="$GDL_ENV"
+	elif valid_venv "$GDL_PRELOAD/venv"; then
+		yt_env="$GDL_PRELOAD/venv"
 	elif [ -x /usr/bin/python3 ]; then
 		yt_env=/usr/bin/python3
 		yt_target=system
@@ -197,6 +203,7 @@ scan_components() {
 	gallery_version="$(metadata_version \
 		"${env_dir:-/nonexistent}"/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		"$GDL_ENV"/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
+		"$GDL_PRELOAD/venv"/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		/usr/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		/usr/local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA \
 		/root/.local/lib/python*/site-packages/gallery_dl-*.dist-info/METADATA)"
