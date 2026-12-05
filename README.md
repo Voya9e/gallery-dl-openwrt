@@ -85,3 +85,7 @@ APK 在 SDK 的 `bin/packages/` 下面。
 GitHub Actions 按工作流触发时的北京时间生成版本号。每天从 r1 开始，同一天可以继续增加到 r10、r11 等。例如 2026 年 12 月 3 日第一次构建的版本是 20261203-r1，APK 文件名、Release 标题和标签使用相同版本。失败或取消的构建也会占用编号，重跑同一次构建沿用原编号。
 
 GitHub Actions 每天北京时间 08:17 检查 Codeberg 的 `master`。发现新提交后，先验证源码能安装，再更新锁定的提交和 SHA-256，并构建 OpenWrt APK 预发布包。也可在 [Actions](https://github.com/Voya9e/gallery-dl-openwrt/actions/workflows/sync-upstream.yml) 手动运行 **Sync gallery-dl from Codeberg**。
+
+GitHub Actions 每小时第 37 分钟检查 Voya9e/snare 的 main 分支。发现新提交后，自动下载源码、计算 SHA-256、验证 OpenWrt 补丁和 Python 语法，然后提交新的源码版本及校验值并触发 APK 构建。验证失败会保留当前锁定版本，可在 Actions 中查看原因。也可手动运行 Sync Snare from Voya9e。
+
+GitHub Actions 每小时第 47 分钟检查 Zylanera/xdlwui 的 main 分支。发现新提交后，自动下载源码、计算 SHA-256、检查 Web 界面文件和 Python 语法，然后提交新的源码版本及校验值并触发 APK 构建。验证失败会保留当前版本。也可手动运行 Sync xdlwui from Zylanera。

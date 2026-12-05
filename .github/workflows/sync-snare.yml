@@ -1,0 +1,79 @@
+name: Sync Snare from Voya9e
+
+on:
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: sync-webui-source
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  SOURCE_PIN: luci-app-gallery-dl/root/usr/libexec/gallery-dl-common
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Verify the latest Snare main snapshot
+        id: snare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=$(gh api repos/Voya9e/snare/commits/main --jq .sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          current=$(sed -n 's/^GDL_SNARE_REVISION=//p' "$SOURCE_PIN")
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$revision" == "$current" ]]; then
+            printf 'Already tracking Snare main at %s.\n' "$current"
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/snare.tar.gz"
+          source="$RUNNER_TEMP/snare-source"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120             "https://codeload.github.com/Voya9e/snare/tar.gz/$revision" -o "$archive"
+          sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+          mkdir -p "$source"
+          tar -xzf "$archive" --strip-components=1 -C "$source"
+          test -f "$source/backend/main.py"
+          test -f "$source/frontend/templates/index.html"
+          test -f "$source/frontend/static/js/app.js"
+          test -f "$source/requirements.txt"
+          patch --batch --fuzz=0 -d "$source" -p1             < luci-app-gallery-dl/root/usr/libexec/gallery-dl-snare.patch
+          python3 -m compileall -q "$source/backend"
+          printf 'revision=%s\nsha256=%s\n' "$revision" "$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Update and push the verified Snare pin
+        if: steps.snare.outputs.revision != ''
+        env:
+          REVISION: ${{ steps.snare.outputs.revision }}
+          SOURCE_SHA256: ${{ steps.snare.outputs.sha256 }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          sed -i -e "s/^GDL_SNARE_REVISION=.*/GDL_SNARE_REVISION=$REVISION/"             -e "s/^GDL_SNARE_SHA256=.*/GDL_SNARE_SHA256=$SOURCE_SHA256/" "$SOURCE_PIN"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$SOURCE_PIN"
+          git commit -m "Sync Snare to Voya9e commit ${REVISION:0:10}"
+          git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+
+      - name: Dispatch the APK build
+        if: steps.snare.outputs.revision != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run build.yml --ref "$DEFAULT_BRANCH"
