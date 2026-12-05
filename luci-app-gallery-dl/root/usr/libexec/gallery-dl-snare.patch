@@ -1,12 +1,12 @@
 --- a/backend/api/routes/archive.py
 +++ b/backend/api/routes/archive.py
-@@ -8 +8 @@
+@@ -9 +9 @@
 -from pydantic import BaseModel
 +from core.database import get_download_dir
-@@ -11,2 +10,0 @@
+@@ -12,2 +11,0 @@
 -
 -DOWNLOAD_DIR = os.environ.get("SNARE_DOWNLOAD_DIR", "/opt/snare/downloads")
-@@ -25,4 +23,4 @@
+@@ -26,4 +24,4 @@
 -def get_safe_path(rel: str) -> str:
 -    base = os.path.realpath(DOWNLOAD_DIR)
 -    full = os.path.realpath(os.path.join(DOWNLOAD_DIR, rel)) if rel else base
@@ -15,21 +15,21 @@
 +    base = os.path.realpath(directory)
 +    full = os.path.realpath(os.path.join(directory, rel))
 +    if os.path.commonpath([base, full]) != base:
-@@ -36,0 +35,2 @@
+@@ -37,0 +36,2 @@
 +            if entry.is_symlink():
 +                continue
-@@ -65 +65,2 @@
+@@ -66 +66,2 @@
 -    sp = get_safe_path(path)
 +    directory = await get_download_dir()
 +    sp = get_safe_path(directory, path)
-@@ -68 +69 @@
+@@ -69 +70 @@
 -    return {"path": path, "items": scan_dir(sp, DOWNLOAD_DIR)}
 +    return {"path": path, "items": scan_dir(sp, directory)}
-@@ -72 +73,2 @@
+@@ -73 +74,2 @@
 -    sp = get_safe_path(path)
 +    directory = await get_download_dir()
 +    sp = get_safe_path(directory, path)
-@@ -80 +82,2 @@
+@@ -81 +83,2 @@
 -    sp = get_safe_path(path)
 +    directory = await get_download_dir()
 +    sp = get_safe_path(directory, path)
@@ -119,16 +119,16 @@
 +                            member.write(chunk)
 +                            yield buffer.drain()
 +            yield buffer.drain()
-@@ -181,5 +181 @@
+@@ -187,5 +187 @@
 -        headers={
--            "Content-Disposition": f'attachment; filename="{zip_name}"',
+-            "Content-Disposition": disposition,
 -            "X-File-Count": str(file_count),
 -            "X-Estimated-Size": str(total_size),
 -        }
-+        headers={"Content-Disposition": f'attachment; filename="{zip_name}"'}
-@@ -189,0 +186 @@
++        headers={"Content-Disposition": disposition}
+@@ -195,0 +192 @@
 +    directory = await get_download_dir()
-@@ -192,2 +189,2 @@
+@@ -198,2 +195,2 @@
 -    if os.path.exists(DOWNLOAD_DIR):
 -        for root, dirs, files in os.walk(DOWNLOAD_DIR):
 +    if os.path.exists(directory):

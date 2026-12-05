@@ -203,7 +203,7 @@ if [ "$install_snare" -eq 1 ]; then
 	snare_stage="$(mktemp -d "$GDL_HOME/.snare.XXXXXX")"
 	snare_archive="$snare_stage/snare.tar.gz"
 	snare_revision="$GDL_SNARE_REVISION"
-	uclient-fetch -O "$snare_archive" "https://codeload.github.com/jermsmit/snare/tar.gz/$snare_revision"
+	uclient-fetch -O "$snare_archive" "https://codeload.github.com/Voya9e/snare/tar.gz/$snare_revision"
 	printf '%s  %s\n' "$GDL_SNARE_SHA256" "$snare_archive" | sha256sum -c -
 	tar -xzf "$snare_archive" -C "$snare_stage"
 	snare_source="$snare_stage/snare-$snare_revision"

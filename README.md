@@ -5,7 +5,7 @@ OpenWrt LuCI 插件，用于检测、安装和启动 xdlwui 与 Snare。
 | Web 端 | 用途 | 默认入口 |
 | --- | --- | --- |
 | [xdlwui](https://github.com/Zylanera/xdlwui) | X 帖子、账号媒体和收藏下载 | `http://路由器LAN地址:5000/` |
-| [Snare](https://github.com/jermsmit/snare) | 其他受支持平台的下载、任务历史和下载文件管理 | `http://路由器LAN地址:9080/` |
+| [Snare](https://github.com/Voya9e/snare) | 其他受支持平台的下载、任务历史和下载文件管理 | `http://路由器LAN地址:9080/` |
 
 ## 编译进 RAX3000M 固件
 

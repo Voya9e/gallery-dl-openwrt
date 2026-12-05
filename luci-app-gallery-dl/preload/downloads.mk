@@ -17,7 +17,7 @@ snare_rev:=$(call pin,GDL_SNARE_REVISION)
 
 $(eval $(call register_download,gallery-dl-$(gallery_rev).tar.gz,https://codeberg.org/mikf/gallery-dl/archive,$(gallery_rev).tar.gz,$(call pin,GDL_SOURCE_SHA256)))
 $(eval $(call register_download,xdlwui-$(xdl_rev).tar.gz,https://codeload.github.com/Zylanera/xdlwui/tar.gz,$(xdl_rev),$(call pin,GDL_XDL_SHA256)))
-$(eval $(call register_download,snare-$(snare_rev).tar.gz,https://codeload.github.com/jermsmit/snare/tar.gz,$(snare_rev),$(call pin,GDL_SNARE_SHA256)))
+$(eval $(call register_download,snare-$(snare_rev).tar.gz,https://codeload.github.com/Voya9e/snare/tar.gz,$(snare_rev),$(call pin,GDL_SNARE_SHA256)))
 
 wheel_download = $(call register_download,$(notdir $(1)),$(patsubst %/,%,$(dir $(1))),$(notdir $(1)),$(2))
 wheel_records:=$(shell awk '{print $$1 "@" $$2}' preload/wheels.lock)
