@@ -31,7 +31,7 @@ const styles = `
 .gd-manager { --gd-line: var(--border-color-medium, rgba(128,128,128,.38)); }
 .gd-intro h2 { margin: 0 0 .45rem; font-size: 1.2rem; font-weight: 700; }
 .gd-intro p { margin: .2rem 0 0; line-height: 1.6; opacity: .9; }
-.gd-toolbar,.gd-actions,.gd-heading,.gd-status-line { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.gd-toolbar,.gd-actions,.gd-heading,.gd-status-line,.gd-toolbar-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
 .gd-toolbar,.gd-heading { justify-content:space-between; }
 .gd-toolbar { margin-bottom:.85rem; }
 .gd-toolbar h3,.gd-heading h4 { margin:0; }
@@ -52,7 +52,7 @@ const styles = `
 .gd-fact dd { margin:0; overflow-wrap:anywhere; min-width:0; }
 .gd-actions { margin-top:.75rem; }
 .gd-notice { margin:.55rem 0; }
-.gd-env-strip { display:flex; flex-wrap:wrap; gap:.65rem 1.25rem; margin-top:.9rem; padding:.75rem 1rem; border:1px solid var(--gd-line); border-radius:.65rem; font-size:.92em; }
+.gd-env-strip { display:flex; flex-wrap:wrap; gap:.65rem 1.25rem; margin:0 0 .9rem; padding:.75rem 1rem; border:1px solid var(--gd-line); border-radius:.65rem; font-size:.92em; }
 .gd-env-item { display:inline-flex; align-items:center; gap:.45rem; flex-wrap:wrap; }
 .gd-env-label { opacity:.8; }
 .gd-logs-field { display:block !important; padding:.35rem 0 0 !important; border-top:none !important; }
@@ -369,7 +369,8 @@ return view.extend({
 			const gallery = E('span', { class: 'gd-badge' });
 			const yt = E('span', { class: 'gd-badge' });
 			const quickjs = E('span', { class: 'gd-badge', title: '状态接口没有单独报告 QuickJS。' }, '状态未上报');
-			const reload = button('重新检测', () => refresh(true));
+			const installBtn = button('安装依赖', () => installDependencies());
+			const reload = button('重新检测', () => refresh(false));
 			const cards = [
 				serviceCard('xdlwui', 'xdlwui', 'X 帖子、账号媒体和收藏下载', manage),
 				serviceCard('snare', 'Snare', '其他受支持平台下载与任务历史管理', manage)
@@ -382,17 +383,17 @@ return view.extend({
 			const statusSection = E('section', { class: 'cbi-section' }, [
 				E('div', { class: 'gd-toolbar' }, [
 					E('h3', {}, '运行状态'),
-					reload
+					E('div', { class: 'gd-toolbar-actions' }, [installBtn, reload])
 				]),
 				notice, feedback,
-				E('div', { class: 'gd-grid' }, cards.map(card => card.node)),
 				E('div', { class: 'gd-env-strip' }, [
 					E('span', { class: 'gd-env-item' }, [E('span', { class: 'gd-env-label' }, 'Python'), python]),
 					E('span', { class: 'gd-env-item' }, [E('span', { class: 'gd-env-label' }, '虚拟环境'), environment]),
 					E('span', { class: 'gd-env-item' }, [E('span', { class: 'gd-env-label' }, 'gallery-dl'), gallery]),
 					E('span', { class: 'gd-env-item' }, [E('span', { class: 'gd-env-label' }, 'yt-dlp'), yt]),
 					E('span', { class: 'gd-env-item' }, [E('span', { class: 'gd-env-label' }, 'QuickJS'), quickjs])
-				])
+				]),
+				E('div', { class: 'gd-grid' }, cards.map(card => card.node))
 			]);
 			const root = E('div', { class: 'gd-manager' }, [
 				E('style', {}, styles),
@@ -426,6 +427,16 @@ return view.extend({
 					job.state === 'failed' ? '安装失败：' + (stages[job.stage] || '检查组件') + '。详情见运行日志。' : '';
 				notice.hidden = !notice.textContent;
 				reload.disabled = !!refreshing || !!busy;
+				const needsBase = !!(status?.needs_install && canInstall);
+				const ytJob = status?.yt_dlp;
+				const needsYt = !!(status && !status.needs_install && canInstallYt &&
+					ytJob?.installable && !ytJob.installed && ytJob.environment);
+				const installing = pending?.kind === 'base' || pending?.kind === 'yt' || jobsBusy();
+				installBtn.hidden = !canInstall && !canInstallYt;
+				installBtn.disabled = !!refreshing || !!busy || (!needsBase && !needsYt);
+				installBtn.textContent = installing ? '安装中…' : '安装依赖';
+				installBtn.setAttribute('aria-busy', String(installing));
+				installBtn.title = !status ? '正在读取状态' : (!needsBase && !needsYt) ? '暂无需要安装的依赖' : '';
 				['xdlwui', 'snare'].forEach((id, index) =>
 					cards[index].update(status?.[id], canManage, busy, pending?.id === id ? pending.action : null));
 			}
@@ -462,6 +473,24 @@ return view.extend({
 					pending = null;
 					if (runtime)
 						message('已提交请求，尚未观察到服务状态变化。');
+				}
+			}
+
+			function installDependencies() {
+				if (!status || pending || jobsBusy())
+					return;
+				if (status.needs_install) {
+					if (canInstall) {
+						baseTried = true;
+						return submit('组件安装', installRPC, { kind: 'base' }).then(() => refresh(false));
+					}
+					return;
+				}
+				const job = status.yt_dlp;
+				if (canInstallYt && job?.installable && !job.installed && job.environment) {
+					ytTried = job.environment;
+					return submit('yt-dlp 安装', () => ytRPC(job.environment), { kind: 'yt' })
+						.then(() => refresh(false));
 				}
 			}
 
